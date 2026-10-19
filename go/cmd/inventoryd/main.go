@@ -496,9 +496,19 @@ func oaStateFolders(p layout.Platform) []string {
 		add(layout.AccountStateRootNames(local, roaming)...)
 	}
 	if m, err := layout.ResolveMachine(p); err == nil {
-		add(m.Root, m.State, filepath.Dir(m.OldConfigFile))
+		add(m.Root, m.State, platformDir(m.OldConfigFile))
 	}
 	return out
+}
+
+// platformDir names the folder of a path in the platform's own separators,
+// without asking the host's filepath rules about another system's path.
+func platformDir(p string) string {
+	p = strings.TrimRight(p, `/\`)
+	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
+		return p[:i]
+	}
+	return p
 }
 
 // servedStores are the stores this inventoryd's configuration file names:
