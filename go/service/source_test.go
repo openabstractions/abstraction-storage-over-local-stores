@@ -88,6 +88,7 @@ func TestSnapshotPages(t *testing.T) {
 // exactly one added change; a cursor from before a restart is gap.
 func TestObserveReportsOneAddedFile(t *testing.T) {
 	env, src := machine(t)
+	signal := src.StartTestObservation(t)
 	first, _ := src.Observe("", 16, 0)
 	if first.Outcome != content.SourcePageOutcomePage || len(first.Changes) != 0 || first.Cursor == "" {
 		t.Fatalf("first observe %+v", first)
@@ -101,6 +102,7 @@ func TestObserveReportsOneAddedFile(t *testing.T) {
 	if err := os.WriteFile(part, []byte("partial"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	signal()
 	changed, _ := src.Observe(first.Cursor, 16, 2000)
 	if changed.Outcome != content.SourcePageOutcomePage || len(changed.Changes) != 1 {
 		t.Fatalf("one added file: %+v", changed.Changes)
@@ -114,6 +116,7 @@ func TestObserveReportsOneAddedFile(t *testing.T) {
 	}
 
 	restarted := service.New(func() snapshot.Result { return snapshot.Take(env, snapshot.Adapters()) })
+	restarted.StartTestObservation(t)
 	if p, _ := restarted.Observe(changed.Cursor, 16, 0); p.Outcome != content.SourcePageOutcomeGap {
 		t.Fatalf("cursor across a restart: %s", p.Outcome)
 	}
@@ -128,6 +131,7 @@ func TestObserveReportsOneAddedFile(t *testing.T) {
 // program's tree proves.
 func TestObserveReportsHeld(t *testing.T) {
 	env, src := machine(t)
+	signal := src.StartTestObservation(t)
 	start, _ := src.Observe("", 16, 0)
 	p := filepath.Join(env.Home, "LMStudioModels", "acme", "New-GGUF", "New-Q4_K_M.gguf")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -136,6 +140,7 @@ func TestObserveReportsHeld(t *testing.T) {
 	if err := os.WriteFile(p, []byte("weights"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	signal()
 	page, _ := src.Observe(start.Cursor, 16, 2000)
 	kinds := map[content.SourceChangeKind]int{}
 	for _, c := range page.Changes {
@@ -150,6 +155,7 @@ func TestObserveReportsHeld(t *testing.T) {
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
+	signal()
 	gone, _ := src.Observe(page.Cursor, 16, 2000)
 	kinds = map[content.SourceChangeKind]int{}
 	for _, c := range gone.Changes {
@@ -195,6 +201,7 @@ func TestVerify(t *testing.T) {
 func TestCallsWriteNothing(t *testing.T) {
 	env, src := machine(t)
 	before := fixture.State(t, env.Home)
+	src.StartTestObservation(t)
 	cursor, _ := src.Observe("", 1, 0)
 	src.Describe()
 	src.Snapshot("", 256)

@@ -43,6 +43,11 @@ const (
 	RoleDoc           = "doc"
 )
 
+// LentRoles are the manifest roles a model residency loan carries (architect
+// rulings 2026-11-23, A1). residencyd lends these entries, and the runtime
+// enrols a model for Borrow by the digests of the same entries.
+var LentRoles = []string{RoleWeights, RoleProjector, RoleWeightsConfig, RoleTemplate}
+
 // weightExts are the unambiguous weight extensions: nothing else a store
 // adapter reads uses them. ".bin" is not among them — see IsWeightFile.
 var weightExts = []string{".gguf", ".safetensors", ".pth", ".onnx", ".pt", ".ckpt", ".sft"}

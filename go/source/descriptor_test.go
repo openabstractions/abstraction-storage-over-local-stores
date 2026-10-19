@@ -204,7 +204,7 @@ func TestHeaderReplacementWithSameSizeAndTimeReadsNewFile(t *testing.T) {
 	if err := os.Chtimes(replacement, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(replacement, path); err != nil {
+	if err := renameHeaderFixture(t, replacement, path, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := env.Header(path); !ok || got.Architecture != "gemma" {

@@ -30,10 +30,19 @@ type File struct {
 // and descends into no junction. A directory it cannot list becomes a
 // StoreError and the walk continues. A missing root is an empty walk.
 func Walk(root string) ([]File, []content.StoreError) {
+	return WalkObserved(root, nil)
+}
+
+// WalkObserved applies the same read-only walk, arming each directory before
+// it is listed when the adapter supplies a native observation owner.
+func WalkObserved(root string, beforeListing func(string)) ([]File, []content.StoreError) {
 	var out []File
 	var errs []content.StoreError
 	var visit func(dir, rel string)
 	visit = func(dir, rel string) {
+		if beforeListing != nil {
+			beforeListing(dir)
+		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			if rel == "" && errors.Is(err, fs.ErrNotExist) {

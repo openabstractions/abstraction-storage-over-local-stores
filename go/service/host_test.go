@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	facade "github.com/openabstractions/abstraction-facade/go-core/go/abstraction/facade"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
@@ -23,7 +24,7 @@ var serial atomic.Uint64
 
 // liveHost serves the fixture machine on a temporary endpoint in this test
 // process and returns a generated client bound to it. Nothing is registered.
-func liveHost(t *testing.T, owner string) (*Host, *content.InventorySourceClient, string) {
+func liveHost(t *testing.T, owner string) (*Host, *content.InventorySourceClient, string, string) {
 	t.Helper()
 	if runtime.GOOS == "darwin" {
 		t.Skip("Program process/path evidence is not implemented on macOS")
@@ -55,11 +56,21 @@ func liveHost(t *testing.T, owner string) (*Host, *content.InventorySourceClient
 		}
 	})
 	client := content.NewInventorySourceClient(listen.FrameClient{Endpoint: endpoint, Timeout: 40 * time.Second, MaxFrame: MaxFrameBytes})
-	return h, client, home
+	return h, client, home, endpoint
 }
 
 func TestListenerServesTheContract(t *testing.T) {
-	_, c, home := liveHost(t, "")
+	host, c, home, endpoint := liveHost(t, "")
+	client := facade.NewEndpointClient(listen.FrameClient{Endpoint: endpoint, Timeout: callBudget, MaxFrame: MaxFrameBytes})
+	described, err := client.Describe()
+	if err != nil || len(described.Services) != 1 || described.Services[0].Capabilities["observe"] != "none" {
+		t.Fatalf("unarmed endpoint description: %+v %v", described, err)
+	}
+	signal := host.source.StartTestObservation(t)
+	described, err = client.Describe()
+	if err != nil || len(described.Services) != 1 || described.Services[0].Capabilities["observe"] != "native" {
+		t.Fatalf("armed endpoint description: %+v %v", described, err)
+	}
 	d, err := c.Describe()
 	if err != nil || d.Outcome != content.SourceDescriptionOutcomeDescribed || d.Name != "inventoryd" || len(d.Stores) == 0 {
 		t.Fatalf("describe %+v %v", d, err)
@@ -88,6 +99,7 @@ func TestListenerServesTheContract(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".ollama", "models", "blobs", "sha256-"+fixture.Label("added-orphan", 64)), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	signal()
 	waited, err := c.Observe(start.Cursor, 8, 5000)
 	if err != nil || len(waited.Changes) != 1 || waited.Changes[0].Kind != content.SourceChangeKindAdded {
 		t.Fatalf("observe after an added blob %+v %v", waited, err)
@@ -107,7 +119,13 @@ func TestListenerServesTheContract(t *testing.T) {
 // A bound peer of another account reads forbidden on every call and learns
 // nothing about the stores.
 func TestListenerRefusesAnotherAccount(t *testing.T) {
-	_, c, _ := liveHost(t, "a-different-principal")
+	host, c, _, endpoint := liveHost(t, "a-different-principal")
+	host.source.StartTestObservation(t)
+	client := facade.NewEndpointClient(listen.FrameClient{Endpoint: endpoint, Timeout: callBudget, MaxFrame: MaxFrameBytes})
+	described, err := client.Describe()
+	if err != nil || len(described.Services) != 1 || described.Services[0].Capabilities["observe"] != "" {
+		t.Fatalf("endpoint capability crossed the account boundary: %+v %v", described, err)
+	}
 	d, err := c.Describe()
 	if err != nil || d.Outcome != content.SourceDescriptionOutcomeForbidden || len(d.Stores) != 0 || d.Name != "" {
 		t.Fatalf("describe %+v %v", d, err)

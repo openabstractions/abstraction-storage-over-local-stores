@@ -15,6 +15,10 @@ func openShared(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|openNonblock|syscall.O_NOFOLLOW, 0)
 }
 
+func openPictureConfig(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|openNonblock, 0)
+}
+
 // statID is the identity of the file at path: its device and inode, read
 // by lstat.
 func statID(path string) (string, error) {

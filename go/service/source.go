@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	cursorcodec "github.com/openabstractions/abstraction-watch/go/cursor"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +21,7 @@ import (
 	storage "github.com/openabstractions/abstraction-storage/go"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 	watch "github.com/openabstractions/abstraction-watch/go"
+	cursorcodec "github.com/openabstractions/abstraction-watch/go/cursor"
 
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/snapshot"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
@@ -35,7 +35,6 @@ const (
 	maxSnapshots  = 8
 	snapshotIdle  = 30 * time.Second
 	journalLength = 4096
-	pollInterval  = 250 * time.Millisecond
 )
 
 // Source implements content.InventorySource over one machine. Take observes
@@ -59,14 +58,15 @@ type Source struct {
 	inflight *taking
 	last     *snapshot.Result
 
-	mu        sync.Mutex
-	next      int
-	snapshots map[string]*frozen
-	state     map[string]entry
-	synced    bool
-	journal   []content.SourceChange
-	sequence  int64
-	observe   *watch.Gate
+	mu               sync.Mutex
+	next             int
+	snapshots        map[string]*frozen
+	state            map[string]entry
+	journal          []content.SourceChange
+	sequence         int64
+	observe          *watch.Gate
+	native           bool
+	cursorGeneration uint64
 }
 
 // defaultTakeWait is TakeWait's default: well inside a runtime's 60 s call
@@ -75,8 +75,13 @@ const defaultTakeWait = 20 * time.Second
 
 // taking is one observation in progress; done closes when r is set.
 type taking struct {
-	done chan struct{}
-	r    snapshot.Result
+	done  chan struct{}
+	r     snapshot.Result
+	owner context.Context
+}
+
+func (t *taking) retired() bool {
+	return t.owner != nil && t.owner.Err() != nil
 }
 
 // observeNow is the current observation. Every caller shares the one in
@@ -89,18 +94,8 @@ type taking struct {
 func (s *Source) observeNow() (r snapshot.Result, stale bool) {
 	s.takeMu.Lock()
 	t := s.inflight
-	if t == nil {
-		t = &taking{done: make(chan struct{})}
-		s.inflight = t
-		go func() {
-			r := s.take()
-			s.takeMu.Lock()
-			t.r = r
-			s.last = &t.r
-			s.inflight = nil
-			s.takeMu.Unlock()
-			close(t.done)
-		}()
+	if t == nil || t.retired() {
+		t = s.startTakeLocked(s.take, nil)
 	}
 	last := s.last
 	s.takeMu.Unlock()
@@ -108,17 +103,69 @@ func (s *Source) observeNow() (r snapshot.Result, stale bool) {
 		<-t.done
 		return t.r, false
 	}
-	wait := s.TakeWait
-	if wait <= 0 {
-		wait = defaultTakeWait
-	}
-	timer := time.NewTimer(wait)
+	timer := time.NewTimer(s.takeWait())
 	defer timer.Stop()
 	select {
 	case <-t.done:
 		return t.r, false
 	case <-timer.C:
 		return *last, true
+	}
+}
+
+func (s *Source) takeWait() time.Duration {
+	if s.TakeWait > 0 {
+		return s.TakeWait
+	}
+	return defaultTakeWait
+}
+
+// startTakeLocked starts one observation. A retired native read can finish
+// in the background without replacing an independent on-demand result.
+func (s *Source) startTakeLocked(take func() snapshot.Result, owner context.Context) *taking {
+	t := &taking{done: make(chan struct{}), owner: owner}
+	s.inflight = t
+	go func() {
+		r := take()
+		s.takeMu.Lock()
+		t.r = r
+		if s.inflight == t {
+			if !t.retired() {
+				s.last = &t.r
+			}
+			s.inflight = nil
+		}
+		s.takeMu.Unlock()
+		close(t.done)
+	}()
+	return t
+}
+
+// takeAfterSignal joins any earlier observation before starting the walk
+// that arms and verifies the native source's coverage.
+func (s *Source) takeAfterSignal(ctx context.Context, take func() snapshot.Result) (snapshot.Result, bool) {
+	s.takeMu.Lock()
+	for s.inflight != nil && !s.inflight.retired() {
+		previous := s.inflight
+		s.takeMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return snapshot.Result{}, false
+		case <-previous.done:
+		}
+		s.takeMu.Lock()
+	}
+	if ctx.Err() != nil {
+		s.takeMu.Unlock()
+		return snapshot.Result{}, false
+	}
+	t := s.startTakeLocked(take, ctx)
+	s.takeMu.Unlock()
+	select {
+	case <-ctx.Done():
+		return snapshot.Result{}, false
+	case <-t.done:
+		return t.r, true
 	}
 }
 
@@ -160,8 +207,17 @@ func New(take func() snapshot.Result) *Source {
 	return &Source{take: take, now: time.Now, epoch: hex.EncodeToString(b[:]), snapshots: map[string]*frozen{}, observe: watch.NewGate(watch.DefaultWaiters)}
 }
 
-// Describe reports the source's stores, schemes and capabilities.
+// Describe reports the source's stores, schemes and capabilities from the
+// latest finished observation. A readiness probe is a cheap proof and never
+// walks the stores. Only the first Describe of a process, with no
+// observation yet, joins one. Snapshot and Verify observe on demand.
 func (s *Source) Describe() (content.SourceDescription, error) {
+	s.takeMu.Lock()
+	last := s.last
+	s.takeMu.Unlock()
+	if last != nil {
+		return last.Description, nil
+	}
 	r, _ := s.observeNow()
 	return r.Description, nil
 }
@@ -174,8 +230,13 @@ func (s *Source) Snapshot(continuation string, limit int64) (content.SourcePage,
 	}
 	var r snapshot.Result
 	var stale bool
+	var cursor string
 	if continuation == "" {
-		// Observed before the lock: a slow store holds no other call.
+		// Capture the journal position before the walk, so a change
+		// published during the call remains available after this page.
+		s.mu.Lock()
+		cursor = s.cursorLocked()
+		s.mu.Unlock()
 		r, stale = s.observeNow()
 	}
 	s.mu.Lock()
@@ -184,14 +245,13 @@ func (s *Source) Snapshot(continuation string, limit int64) (content.SourcePage,
 	var id string
 	var offset int
 	if continuation == "" {
-		s.syncLocked(r)
 		s.next++
 		id = s.epoch + "-" + strconv.Itoa(s.next)
 		page := r.Page
 		if stale {
 			page.Stores = markStale(page.Stores, r.ObservedAt)
 		}
-		page.Cursor = s.cursorLocked()
+		page.Cursor = cursor
 		s.snapshots[id] = &frozen{page: page, items: len(page.Manifests) + len(page.Objects) + len(page.Dangling), lastUsed: s.now()}
 		s.evictLocked()
 	} else {
@@ -258,21 +318,31 @@ func (s *Source) observeContext(ctx context.Context, cursor string, maxChanges, 
 	if maxChanges < 1 || maxChanges > MaxChanges || waitMs < 0 || waitMs > MaxWaitMs || len(cursor) > 256 {
 		return refusal(content.SourcePageOutcomeInvalid), nil
 	}
-	r, _ := s.observeNow()
 	s.mu.Lock()
-	s.syncLocked(r)
+	native := s.native
+	generation := s.cursorGeneration
 	after, ok := s.parseCursorLocked(cursor)
+	afterCursor := s.cursorAtLocked(after)
 	s.mu.Unlock()
+	if !native {
+		return refusal(content.SourcePageOutcomeUnavailable), nil
+	}
 	if !ok {
 		return refusal(content.SourcePageOutcomeGap), nil
 	}
 	var page content.SourcePage
 	outcome, err := s.observe.Wait(ctx, time.Duration(waitMs)*time.Millisecond, watch.Probe{
 		Read: func() (bool, error) {
-			r, _ := s.observeNow()
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			s.syncLocked(r)
+			if !s.native {
+				page = refusal(content.SourcePageOutcomeUnavailable)
+				return true, nil
+			}
+			if generation != s.cursorGeneration || len(s.journal) > 0 && after < s.journal[0].Sequence-1 {
+				page = refusal(content.SourcePageOutcomeGap)
+				return true, nil
+			}
 			changes := s.changesAfterLocked(after, int(maxChanges))
 			page = content.SourcePage{
 				Outcome:   content.SourcePageOutcomePage,
@@ -290,12 +360,11 @@ func (s *Source) observeContext(ctx context.Context, cursor string, maxChanges, 
 			}
 			return len(changes) > 0, nil
 		},
-		Recheck:  recheck,
-		Deadline: func() time.Time { return time.Now().Add(pollInterval) },
+		Recheck: recheck,
 	})
 	if ctx.Err() != nil {
 		page := refusal(content.SourcePageOutcomePage)
-		page.Cursor, page.Complete = s.cursorAtLocked(after), true
+		page.Cursor, page.Complete = afterCursor, true
 		return page, nil
 	}
 	if err != nil {
@@ -315,15 +384,14 @@ func (s *Source) Verify(target string) (content.SourcePage, error) {
 	if target == "" || len(target) > 1024 {
 		return refusal(content.SourcePageOutcomeInvalid), nil
 	}
+	s.mu.Lock()
+	cursor := s.cursorLocked()
+	s.mu.Unlock()
 	r, stale := s.observeNow()
 	stores := slices.Clone(r.Page.Stores)
 	if stale {
 		stores = markStale(stores, r.ObservedAt)
 	}
-	s.mu.Lock()
-	s.syncLocked(r)
-	cursor := s.cursorLocked()
-	s.mu.Unlock()
 	page := content.SourcePage{
 		Outcome:   content.SourcePageOutcomePage,
 		Stores:    stores,
@@ -457,7 +525,11 @@ func (s *Source) evictLocked() {
 func (s *Source) cursorLocked() string { return s.cursorAtLocked(s.sequence) }
 
 func (s *Source) cursorAtLocked(seq int64) string {
-	return (cursorcodec.Codec{Separator: "."}).Encode(cursorcodec.Envelope{Epoch: s.epoch, Payload: strconv.FormatInt(seq, 10)})
+	return (cursorcodec.Codec{Separator: "."}).Encode(cursorcodec.Envelope{Epoch: s.observationEpochLocked(), Payload: strconv.FormatInt(seq, 10)})
+}
+
+func (s *Source) observationEpochLocked() string {
+	return s.epoch + "-" + strconv.FormatUint(s.cursorGeneration, 10)
 }
 
 // parseCursorLocked returns the sequence after which changes are wanted.
@@ -466,7 +538,7 @@ func (s *Source) parseCursorLocked(cursor string) (int64, bool) {
 		return s.sequence, true
 	}
 	envelope, ok := (cursorcodec.Codec{Separator: "."}).Parse(cursor)
-	if !ok || !envelope.Bound(s.epoch, "") {
+	if !ok || !envelope.Bound(s.observationEpochLocked(), "") {
 		return 0, false
 	}
 	seq, err := strconv.ParseInt(envelope.Payload, 10, 64)
@@ -492,14 +564,8 @@ func (s *Source) changesAfterLocked(after int64, max int) []content.SourceChange
 	return out
 }
 
-// syncLocked compares an observation with the last one and journals the
-// difference. The first observation of an epoch journals nothing.
-func (s *Source) syncLocked(r snapshot.Result) {
-	now := stateOf(r)
-	if !s.synced {
-		s.state, s.synced = now, true
-		return
-	}
+// syncLocked journals differences between two prepared observations.
+func (s *Source) syncLocked(now map[string]entry) {
 	var keys []string
 	for k := range s.state {
 		keys = append(keys, k)

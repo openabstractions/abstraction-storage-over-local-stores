@@ -19,14 +19,7 @@ This page states one flow — classification, then digests, then containers,
 then this reader's own promise — and its ids carry no topic letter. [HISTORY.md](HISTORY.md)
 holds why the digest rules take this shape and what was measured.
 
-The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT,
-RECOMMENDED, NOT RECOMMENDED, MAY and OPTIONAL in this page are to be
-interpreted as described in BCP 14 (RFC 2119, RFC 8174) when, and only when,
-they appear in all capitals, as shown here.
-
-No word on this page waits on a later wire version: `store:<name>` and
-`inventory` are unchanged wire names (research/vocabulary/DECISION.md D31,
-D90), so this page carries no prose-to-wire table.
+Key words follow idl/CONVENTIONS.md.
 
 ## Classification
 
@@ -91,7 +84,7 @@ D90), so this page carries no prose-to-wire table.
   account with no Developer Mode, and it is Lemonade's own downloader layout
   too, which writes a repository's files straight into `snapshots/<rev>/`
   without ever creating a blob (`.lemonade_registry.json` is one instance of
-  it, carried by every repository in the owner's cache today). The reader
+  it). The reader
   MUST leave the entry's digest empty, with evidence none, and MUST fall
   back to name addressing, computing the manifest id from `names[0]`.
 

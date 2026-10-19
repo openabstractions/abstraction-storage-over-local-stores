@@ -10,6 +10,7 @@ import (
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
+	watch "github.com/openabstractions/abstraction-watch/go"
 )
 
 // MaxFrameBytes bounds one request or reply frame. A Snapshot page of 256
@@ -35,6 +36,7 @@ type Host struct {
 	once     sync.Once
 	workers  sync.WaitGroup
 	slots    listen.CallAdmission
+	parked   bool
 
 	lifecycle sync.Mutex
 	serving   bool
@@ -59,8 +61,16 @@ func Listen(endpoint string, source *Source) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	options := listen.SessionOptions{MaxSessions: 16}
+	parked := source.observeMechanism() == watch.Native
+	if parked {
+		options.Capabilities = listen.CapabilityTimeout
+		l = listen.SessionsWithParkedWait(l, options)
+	} else {
+		l = listen.Sessions(l, options)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Host{source: source, listener: listen.Sessions(l, listen.SessionOptions{MaxSessions: 16}), owner: owner.Uid, ctx: ctx, cancel: cancel, slots: listen.NewCallAdmission(16)}, nil
+	return &Host{source: source, listener: l, owner: owner.Uid, ctx: ctx, cancel: cancel, slots: listen.NewCallAdmission(16), parked: parked}, nil
 }
 
 // Close stops accepting and ends waits in progress.
@@ -108,12 +118,7 @@ func (h *Host) Serve(ctx context.Context) error {
 				defer call.Close()
 			}
 			if err == nil {
-				dispatcher := content.InventorySourceDispatcher{Handler: &receiver{host: h, call: call, ctx: callCtx}}
-				var reply []byte
-				reply, err = dispatcher.ExchangeFrame(call.Frame)
-				if err == nil {
-					err = call.Reply(reply)
-				}
+				err = h.dispatch(callCtx, call)
 			}
 			if err != nil && h.OnError != nil && h.ctx.Err() == nil {
 				h.OnError(err)
@@ -122,10 +127,45 @@ func (h *Host) Serve(ctx context.Context) error {
 	}
 }
 
+func (h *Host) dispatch(ctx context.Context, call *listen.FramedCall) error {
+	dispatcher := content.InventorySourceDispatcher{Handler: &receiver{host: h, call: call, ctx: ctx}}
+	var ordinaryEnd time.Time
+	if h.parked {
+		dispatcher.HandlerFor = func(ctx context.Context) content.InventorySource {
+			ordinaryEnd, _ = ctx.Deadline()
+			return &receiver{host: h, call: call, ctx: ctx}
+		}
+		dispatcher.ParkedObserve = func(_ context.Context, timeoutMs *int64) (content.InventorySource, error) {
+			if _, err := call.AdmitParkedWait(h.ctx, timeoutMs, callBudget); err != nil {
+				return nil, err
+			}
+			return &receiver{host: h, call: call, ctx: h.ctx, parked: true}, nil
+		}
+	}
+	reply, err := dispatcher.ExchangeFrameContext(ctx, call.Frame)
+	if err != nil {
+		return err
+	}
+	if !ordinaryEnd.IsZero() && !time.Now().Before(ordinaryEnd) {
+		return context.DeadlineExceeded
+	}
+	return call.Reply(reply)
+}
+
 type receiver struct {
-	host *Host
-	call *listen.FramedCall
-	ctx  context.Context
+	host   *Host
+	call   *listen.FramedCall
+	ctx    context.Context
+	parked bool
+}
+
+// DescribeMetadata is the generated endpoint dispatcher's optional service
+// capability hook. Only an admitted peer learns the live observation mode.
+func (r *receiver) DescribeMetadata() ([]string, map[string]string) {
+	if forbidden, err := r.admit(); forbidden || err != nil {
+		return nil, nil
+	}
+	return nil, map[string]string{"observe": string(r.host.source.observeMechanism())}
 }
 
 // admit returns nil for the service's own account, forbidden for another
@@ -172,7 +212,17 @@ func (r *receiver) Observe(cursor string, maxChanges, waitMs int64) (content.Sou
 	}
 	forbidden := false
 	var admissionErr error
-	page, err := r.host.source.observeContext(r.call.WaitContext(), cursor, maxChanges, waitMs, func() error {
+	waiting := r.call.WaitContext()
+	if r.parked {
+		// The retained call owns the physical deadline and cancels this
+		// context at the cutoff without writing a late reply.
+		waiting = watch.WithParkedWait(waiting, time.Time{})
+	} else if end, ok := r.ctx.Deadline(); r.host.parked && ok {
+		var cancel context.CancelFunc
+		waiting, cancel = context.WithDeadline(waiting, end)
+		defer cancel()
+	}
+	page, err := r.host.source.observeContext(waiting, cursor, maxChanges, waitMs, func() error {
 		forbidden, admissionErr = r.admit()
 		if forbidden && admissionErr == nil {
 			return errors.New("inventory observation forbidden")

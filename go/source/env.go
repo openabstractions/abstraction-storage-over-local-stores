@@ -31,6 +31,9 @@ type Env struct {
 	// ABSTRACTION_MODEL_ROOTS. By itself it does not change which adapters
 	// inventoryd runs; serve's --config-roots-only selects just extra-root.
 	IgnoreEnvironmentRoots bool
+	// BeforeListing arms a directory in inventoryd's fixed-root native
+	// observation. An ordinary on-demand observation leaves it nil.
+	BeforeListing func(string)
 }
 
 // Config is the operator's configuration for stores with no fixed location.
@@ -83,12 +86,19 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	c, err = decodeConfig(b)
+	if err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
+}
+
+func decodeConfig(b []byte) (Config, error) {
+	var c Config
+	dec := json.NewDecoder(strings.NewReader(string(b)))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(&c)
+	return c, err
 }
 
 // FromOS is the environment of the running process.

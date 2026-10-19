@@ -18,6 +18,10 @@ import (
 	"strings"
 
 	"github.com/openabstractions/abstraction-facade/go-core/bootstrap"
+	"github.com/openabstractions/abstraction-facade/go-core/crashoutput"
+	"github.com/openabstractions/abstraction-identity/fileid"
+	"github.com/openabstractions/abstraction-identity/listen"
+	"github.com/openabstractions/abstraction-storage/go/layout"
 
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/extra"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/service"
@@ -149,6 +153,10 @@ runtime's rights are separate steps this command does not perform.
 ` + configHelp
 
 func main() {
+	// The runtime that launched this provider names a crash output file
+	// and reads it after an exit (logging LOG-S18).
+	//unchecked: crash capture is diagnostics; the provider runs without it
+	_ = crashoutput.CrashOutputFromEnvironment()
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, os.Getenv))
 }
 
@@ -302,9 +310,35 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		fmt.Fprintf(stderr, "inventoryd serve: %v\n", err)
 		return 2
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 	adapters := serveAdapters(*configRootsOnly)
-	src := service.New(func() snapshot.Result { return snapshot.Take(env, adapters) })
+	take := func() snapshot.Result { return snapshot.Take(env, adapters) }
+	pictureReload := false
+	explicitConfig := false
+	fs.Visit(func(f *flag.Flag) { explicitConfig = explicitConfig || f.Name == "config" })
+	if *configRootsOnly && explicitConfig {
+		if file := pictureReloadPath(*config, env.Config); file != "" {
+			pictureReload = true
+			take = pictureStoreTake(ctx, env, file, adapters[0], stderr)
+		}
+	}
+	src := service.New(take)
 	src.Hash = env.Digests.Request
+	if *configRootsOnly && !pictureReload {
+		roots := make([]string, 0, len(env.Config.ExtraRoots))
+		for _, root := range env.Config.ExtraRoots {
+			if root.Path != "" {
+				roots = append(roots, env.Expand(root.Path))
+			}
+		}
+		stopObservation := src.WatchFixedRoots(ctx, roots, func(beforeListing func(string)) snapshot.Result {
+			selected := env
+			selected.BeforeListing = beforeListing
+			return snapshot.Take(selected, adapters)
+		})
+		defer stopObservation()
+	}
 	host, err := service.Listen(address, src)
 	if err != nil {
 		//unchecked: CLI output; the process exit code, not a returned error, already reports the outcome
@@ -312,8 +346,6 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return 1
 	}
 	host.OnError = func(err error) { fmt.Fprintf(stderr, "inventoryd serve: call: %v\n", err) }
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
 	//unchecked: CLI output; the process exit code, not a returned error, already reports the outcome
 	fmt.Fprintf(stdout, "inventoryd serving abstraction.storage/inventory-source@1 on %s\n", address)
 	if err := host.Serve(ctx); err != nil {
@@ -322,6 +354,23 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		return 1
 	}
 	return 0
+}
+
+// pictureReloadPath selects only Setup's explicit, fixed catalogue after
+// the ordinary startup loader accepted it.
+func pictureReloadPath(config string, initial source.Config) string {
+	if config == "" || len(initial.ExtraRoots) != 1 || initial.ExtraRoots[0].Store != source.SetupPictureStore {
+		return ""
+	}
+	setup, err := layout.SetupConfig()
+	if err != nil {
+		return ""
+	}
+	path, err := filepath.Abs(config)
+	if err != nil || !fileid.SamePathName(path, filepath.Join(setup, "picture-store", "inventoryd.json")) {
+		return ""
+	}
+	return path
 }
 
 func userHome(getenv func(string) string) string {
@@ -340,7 +389,7 @@ func userHome(getenv func(string) string) string {
 // serveEndpoint routes CLI input only; bootstrap owns account placement.
 func serveEndpoint(value string) (string, error) {
 	windowsDrive := len(value) >= 3 && ((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) && value[1] == ':' && (value[2] == '/' || value[2] == '\\')
-	if filepath.IsAbs(value) || strings.HasPrefix(value, "/") || strings.HasPrefix(value, `\\`) || windowsDrive {
+	if filepath.IsAbs(value) || strings.HasPrefix(value, "/") || strings.HasPrefix(value, `\\`) || windowsDrive || listen.MessageEndpoint(value) {
 		return value, nil
 	}
 	address, err := bootstrap.Endpoint(value)

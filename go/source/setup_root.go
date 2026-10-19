@@ -84,24 +84,8 @@ func NewSetupInventoryRoot(path, store string) (SetupInventoryRoot, error) {
 // selected root. It refuses a directory replacement between approval and
 // configuration write and never inherits ambient roots.
 func SetupInventoryRootConfig(root SetupInventoryRoot) ([]byte, error) {
-	if !setupInventoryStore(root.Store) || root.Path == "" || !filepath.IsAbs(root.Path) || root.ExpectedFileKey == "" {
-		return nil, errors.New("invalid Setup inventory root")
-	}
-	if err := validPinnedFiles(root.Files); err != nil {
+	if err := validateSetupInventoryRoot(root); err != nil {
 		return nil, err
-	}
-	if err := validPinnedModels(root.Files, root.Models); err != nil {
-		return nil, err
-	}
-	current, err := NewSetupInventoryRoot(root.Path, root.Store)
-	if err != nil {
-		if strings.HasPrefix(root.Store, "oa-chat-") && strings.Contains(err.Error(), "identity-derived store") {
-			return nil, errors.New("the selected folder identity changed; select it again")
-		}
-		return nil, err
-	}
-	if current.Path != root.Path || current.ExpectedFileKey != root.ExpectedFileKey {
-		return nil, errors.New("the selected folder identity changed; select it again")
 	}
 	config := setupInventoryConfig{ExtraRoots: []setupInventoryRootEntry{{Store: root.Store, Path: root.Path, ExpectedFileKey: root.ExpectedFileKey, Files: root.Files, Models: root.Models}}}
 	data, err := json.MarshalIndent(config, "", "  ")
@@ -109,6 +93,31 @@ func SetupInventoryRootConfig(root SetupInventoryRoot) ([]byte, error) {
 		return nil, fmt.Errorf("encode inventory setup: %w", err)
 	}
 	return append(data, '\n'), nil
+}
+
+// validateSetupInventoryRoot checks the catalogue and the currently selected
+// local directory before either writing or accepting a Setup configuration.
+func validateSetupInventoryRoot(root SetupInventoryRoot) error {
+	if !setupInventoryStore(root.Store) || root.Path == "" || !filepath.IsAbs(root.Path) || root.ExpectedFileKey == "" {
+		return errors.New("invalid Setup inventory root")
+	}
+	if err := validPinnedFiles(root.Files); err != nil {
+		return err
+	}
+	if err := validPinnedModels(root.Files, root.Models); err != nil {
+		return err
+	}
+	current, err := NewSetupInventoryRoot(root.Path, root.Store)
+	if err != nil {
+		if strings.HasPrefix(root.Store, "oa-chat-") && strings.Contains(err.Error(), "identity-derived store") {
+			return errors.New("the selected folder identity changed; select it again")
+		}
+		return err
+	}
+	if current.Path != root.Path || current.ExpectedFileKey != root.ExpectedFileKey {
+		return errors.New("the selected folder identity changed; select it again")
+	}
+	return nil
 }
 
 // validPinnedFiles refuses a pinned file that is not one clean relative

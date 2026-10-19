@@ -43,7 +43,7 @@ func Observe(loc content.Store, env source.Env, opt Options) source.StoreObserva
 	if !loc.Present {
 		return o.Finish()
 	}
-	files, errs := source.Walk(loc.Locator)
+	files, errs := source.WalkObserved(loc.Locator, env.BeforeListing)
 	o.Errors = append(o.Errors, errs...)
 	at := source.Stamp(env.At())
 	purpose := opt.Purpose

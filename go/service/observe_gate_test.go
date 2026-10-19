@@ -14,6 +14,7 @@ import (
 func TestSourceObserveBoundsWaitersAndRechecksAfterWake(t *testing.T) {
 	s := New(func() snapshot.Result { return snapshot.Result{} })
 	s.observe = watch.NewGate(1)
+	s.StartTestObservation(t)
 	refused := errors.New("binding withdrawn")
 	var withdrawn atomic.Bool
 	done := make(chan error, 1)

@@ -152,3 +152,43 @@ func TestDigestsRecordSurvivesAndRecovers(t *testing.T) {
 		t.Fatal("a nil record hashed")
 	}
 }
+
+// inventoryd and residencyd share one record: a reader sees a hash the
+// writer recorded after the reader started, and the reader's Forget drops
+// the digest for the writer too, whose next lookup hashes the file again.
+func TestDigestRecordIsSharedAndForgetPropagates(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "weights.gguf")
+	write(t, file, []byte("model bytes"))
+	st, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(dir, "cache", "inventoryd", "digests.json")
+	writer := NewDigests(record)
+	reader := NewDigestReader(record)
+	if err := reader.Request(file, st.Size(), st.ModTime()); err == nil {
+		t.Fatal("a reader queued a hash")
+	}
+	if err := writer.Request(file, st.Size(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	writer.Wait()
+	sum := sha256.Sum256([]byte("model bytes"))
+	if got, ok := reader.Recorded(file, st.Size(), st.ModTime()); !ok || got != hex.EncodeToString(sum[:]) {
+		t.Fatalf("reader did not see the writer's hash: %q %v", got, ok)
+	}
+	if !reader.Forget(file) {
+		t.Fatal("Forget found no record")
+	}
+	if _, ok := writer.Recorded(file, st.Size(), st.ModTime()); ok {
+		t.Fatal("the writer kept a digest the reader dropped")
+	}
+	if _, err := writer.SHA256(file, st.Size(), st.ModTime()); !errors.Is(err, ErrPending) {
+		t.Fatalf("the dropped file was not queued again: %v", err)
+	}
+	writer.Wait()
+	if _, ok := reader.Recorded(file, st.Size(), st.ModTime()); !ok {
+		t.Fatal("the hash taken again is not shared")
+	}
+}

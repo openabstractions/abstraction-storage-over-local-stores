@@ -26,11 +26,18 @@ import (
 // it again, so a same-size replacement renamed in with the old time is
 // hashed again too. The record lives in a folder private to this account
 // in OA's own cache, never inside a store (LS-7), and survives a restart of
-// the provider when it names a file. A nil *Digests hashes nothing.
+// the provider when it names a file. inventoryd's sources and residencyd
+// share the record: each reads it again when another process wrote it. A nil
+// *Digests hashes nothing.
 type Digests struct {
 	mu   sync.Mutex
 	file string
 	at   map[string]digestEntry
+	// seen is the record file's size and time when this process last read
+	// or wrote it.
+	seen recordState
+	// reader hashes nothing; its one write is Forget.
+	reader bool
 	// failed holds the last hashing failure per path, for the stamp it was
 	// taken at; a new stamp queues the file again.
 	failed  map[string]digestFailure
@@ -40,6 +47,8 @@ type Digests struct {
 	ran     bool
 	idle    *sync.Cond
 }
+
+type recordState struct{ size, modified int64 }
 
 type digestEntry struct {
 	Path     string `json:"path"`
@@ -77,23 +86,74 @@ var ErrPending = errors.New("digest pending: the file is being hashed")
 func NewDigests(file string) *Digests {
 	d := &Digests{file: file, at: map[string]digestEntry{}, failed: map[string]digestFailure{}, queued: map[string]bool{}}
 	d.idle = sync.NewCond(&d.mu)
-	if file == "" || privatedir.CheckDir(filepath.Dir(file)) != nil {
-		return d
+	d.reloadLocked()
+	return d
+}
+
+// NewDigestReader is the record another process keeps at file, read again
+// whenever that process writes it. It hashes nothing: SHA256 answers only
+// what the record holds, and ErrPending for any other file. Its one write
+// is Forget. residencyd reads inventoryd's record through it.
+func NewDigestReader(file string) *Digests {
+	d := NewDigests(file)
+	d.reader = true
+	return d
+}
+
+// reloadLocked reads the record file again when it changed since this
+// process last read or wrote it. A record that cannot be read or parsed, or
+// whose folder is not private, leaves what this process holds.
+func (d *Digests) reloadLocked() {
+	if d.file == "" {
+		return
 	}
-	b, err := os.ReadFile(file)
+	info, err := os.Stat(d.file)
 	if err != nil {
-		return d
+		return
+	}
+	state := recordState{size: info.Size(), modified: info.ModTime().UnixNano()}
+	if state == d.seen {
+		return
+	}
+	d.seen = state
+	if privatedir.CheckDir(filepath.Dir(d.file)) != nil {
+		return
+	}
+	b, err := os.ReadFile(d.file)
+	if err != nil {
+		return
 	}
 	var doc digestDocument
 	if json.Unmarshal(b, &doc) != nil || doc.Version != digestRecordVersion {
-		return d
+		return
 	}
+	at := make(map[string]digestEntry, len(doc.Files))
 	for _, e := range doc.Files {
 		if e.Path != "" && e.Stamp != "" && len(e.SHA256) == sha256.Size*2 {
-			d.at[e.Path] = e
+			at[e.Path] = e
 		}
 	}
-	return d
+	d.at = at
+}
+
+// Forget drops path's recorded digest, in this process and in the record
+// file, and reports whether the record held one. A lender whose proof found
+// other bytes than the recorded digest calls it, and the next listing hashes
+// the file again.
+func (d *Digests) Forget(path string) bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.reloadLocked()
+	if _, ok := d.at[path]; !ok {
+		return false
+	}
+	delete(d.at, path)
+	//unchecked: as in work, a failed write loses only the record's survival across a restart
+	d.save()
+	return true
 }
 
 // SHA256 is the lowercase hex SHA-256 of the regular file at path, which a
@@ -120,11 +180,15 @@ func (d *Digests) SHA256(path string, size int64, modified time.Time) (string, e
 	key := digestEntry{Path: path, Size: size, Modified: modified.UTC().Format(time.RFC3339Nano), Stamp: stamp}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.reloadLocked()
 	if e, ok := d.at[path]; ok && sameFile(e, key) {
 		return e.SHA256, nil
 	}
 	if f, ok := d.failed[path]; ok && sameFile(f.key, key) {
 		return "", f.err
+	}
+	if d.reader {
+		return "", ErrPending
 	}
 	if !d.queued[path] {
 		d.queued[path] = true
@@ -161,6 +225,7 @@ func (d *Digests) work() {
 		}
 		delete(d.failed, key.Path)
 		key.SHA256 = sum
+		d.reloadLocked()
 		d.at[key.Path] = key
 		//unchecked: the digest is right whether or not the record file is written; a failed write loses only the record's survival across a restart of the provider
 		d.save()
@@ -180,6 +245,7 @@ func (d *Digests) Recorded(path string, size int64, modified time.Time) (string,
 	}
 	at := modified.UTC().Format(time.RFC3339Nano)
 	d.mu.Lock()
+	d.reloadLocked()
 	e, ok := d.at[path]
 	d.mu.Unlock()
 	if !ok || e.Size != size || e.Modified != at {
@@ -203,7 +269,7 @@ func (d *Digests) Recorded(path string, size int64, modified time.Time) (string,
 // background IO priority on Windows, and Recorded answers it afterwards. A
 // file on a remote or device volume is refused, and never read.
 func (d *Digests) Request(path string, size int64, modified time.Time) error {
-	if d == nil {
+	if d == nil || d.reader {
 		return errors.New("no digest record: nothing is hashed")
 	}
 	if err := identity.LocalPath(path); err != nil {
@@ -254,12 +320,13 @@ func (d *Digests) Wait() bool {
 // Keep drops every record under root whose path is not in seen: a file a
 // listing of root no longer found leaves the record.
 func (d *Digests) Keep(root string, seen map[string]bool) {
-	if d == nil {
+	if d == nil || d.reader {
 		return
 	}
 	prefix := filepath.Clean(root) + string(filepath.Separator)
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.reloadLocked()
 	dropped := false
 	for p := range d.at {
 		if strings.HasPrefix(p, prefix) && !seen[p] {
@@ -358,6 +425,9 @@ func (d *Digests) save() error {
 		//unchecked: cleanup of the temporary file after a failed rename
 		os.Remove(name)
 		return err
+	}
+	if info, err := os.Stat(d.file); err == nil {
+		d.seen = recordState{size: info.Size(), modified: info.ModTime().UnixNano()}
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"strconv"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -23,13 +24,26 @@ type fileIDInfo struct {
 // while it is hashed succeeds, and the changed identity drops the result.
 // A reparse point is opened as itself, never followed.
 func openShared(path string) (*os.File, error) {
+	return openWith(path, windows.GENERIC_READ, windows.FILE_FLAG_SEQUENTIAL_SCAN|windows.FILE_FLAG_OPEN_REPARSE_POINT)
+}
+
+// openPictureConfig follows the ordinary configuration spelling, including
+// links. Share delete along with read and write so CAS can replace it.
+func openPictureConfig(path string) (*os.File, error) {
+	if len(path) >= 248 && !strings.HasPrefix(path, `\\?\`) && !strings.HasPrefix(path, `\\.\`) {
+		if strings.HasPrefix(path, `\\`) {
+			path = `\\?\UNC\` + path[2:]
+		} else {
+			path = `\\?\` + path
+		}
+	}
 	return openWith(path, windows.GENERIC_READ, windows.FILE_FLAG_SEQUENTIAL_SCAN)
 }
 
 // statID is the identity of the file at path, read through a handle opened
 // for its attributes only: no content is read.
 func statID(path string) (string, error) {
-	f, err := openWith(path, windows.FILE_READ_ATTRIBUTES, 0)
+	f, err := openWith(path, windows.FILE_READ_ATTRIBUTES, windows.FILE_FLAG_OPEN_REPARSE_POINT)
 	if err != nil {
 		return "", err
 	}
@@ -44,7 +58,7 @@ func openWith(path string, access, flags uint32) (*os.File, error) {
 	}
 	h, err := windows.CreateFile(name, access,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|flags, 0)
+		nil, windows.OPEN_EXISTING, flags, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
