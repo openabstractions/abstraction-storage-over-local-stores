@@ -23,7 +23,8 @@ const maxTemplate = maxString
 
 // Facts is what an engine reads from a GGUF file's header beyond its
 // descriptor: the chat template a text model formats a conversation with,
-// and the encoders a projector (mmproj) carries.
+// the encoders a projector (mmproj) carries, and the optional parts a text
+// model's file holds: a per-layer token table and a draft (MTP) layer.
 type Facts struct {
 	// Type is general.type, Architecture general.architecture.
 	Type, Architecture string
@@ -39,6 +40,19 @@ type Facts struct {
 	// HasVisionEncoder and HasAudioEncoder are clip.has_vision_encoder and
 	// clip.has_audio_encoder; nil when the file states neither value.
 	HasVisionEncoder, HasAudioEncoder *bool
+	// Parts says the tensor table was read to its end, so RowTable and
+	// DraftLayers state what the file holds. False when the table is
+	// malformed or lies past FactsBudget; both are then zero.
+	Parts bool
+	// RowTable says the file holds per_layer_token_embd.weight, the
+	// per-layer token table an engine reads a few rows at a time (Qwen4's
+	// n-gram table, Gemma 4's per-layer embeddings).
+	RowTable bool
+	// DraftLayers is <architecture>.nextn_predict_layers when the file also
+	// holds the first draft layer's tensors (blk.N.nextn.eh_proj.weight, N
+	// the block count less the draft layers); zero for a file without its
+	// own draft (MTP) layer.
+	DraftLayers uint64
 	// Truncated says the read reached FactsBudget before the key-value
 	// section ended, so an absent field may still be in the file.
 	Truncated bool
@@ -69,7 +83,8 @@ func ReadFactsFrom(r io.Reader) (Facts, error) {
 	if version < 2 || version > 3 {
 		return Facts{}, fmt.Errorf("gguf version %d is not readable here", version)
 	}
-	if _, err := d.u64(); err != nil {
+	tensors, err := d.u64()
+	if err != nil {
 		return Facts{}, err
 	}
 	count, err := d.u64()
@@ -97,7 +112,47 @@ func ReadFactsFrom(r io.Reader) (Facts, error) {
 			return finish(), err
 		}
 	}
-	return finish(), nil
+	f = finish()
+	// The tensor table follows the key-value section. A table this read
+	// cannot finish leaves Parts false; the facts above stand.
+	if names, ok := d.tensorNames(tensors); ok {
+		f.Parts = true
+		f.RowTable = names["per_layer_token_embd.weight"]
+		blocks, draft := widths[f.Architecture+".block_count"], widths[f.Architecture+".nextn_predict_layers"]
+		if f.Architecture != "" && draft > 0 && draft <= blocks && names[fmt.Sprintf("blk.%d.nextn.eh_proj.weight", blocks-draft)] {
+			f.DraftLayers = draft
+		}
+	}
+	return f, nil
+}
+
+// tensorNames reads count tensor infos and keeps their names. False when an
+// info breaks ggml's bounds or the read runs out of file or budget.
+func (d *decoder) tensorNames(count uint64) (map[string]bool, bool) {
+	if count > maxTensors {
+		return nil, false
+	}
+	names := make(map[string]bool, min(count, 4096))
+	for range count {
+		n, err := d.u64()
+		if err != nil || n > maxTensorName {
+			return nil, false
+		}
+		name := make([]byte, n)
+		if err := d.full(name); err != nil {
+			return nil, false
+		}
+		dims, err := d.u32()
+		if err != nil || dims > maxDims {
+			return nil, false
+		}
+		// The dimensions, the type and the data offset.
+		if err := d.skip(int64(dims)*8 + 4 + 8); err != nil {
+			return nil, false
+		}
+		names[string(name)] = true
+	}
+	return names, true
 }
 
 // fact reads one value and keeps it when its key is an engine fact.
@@ -143,7 +198,8 @@ func (d *decoder) fact(f *Facts, widths map[string]uint64, key string) error {
 		f.HasAudioEncoder = &v
 	case key == "clip.vision.projection_dim":
 		f.ProjectionDim = unsigned(kind, b)
-	case strings.HasSuffix(key, ".embedding_length") && !strings.HasPrefix(key, "general.") && !strings.HasPrefix(key, "clip."):
+	case (strings.HasSuffix(key, ".embedding_length") || strings.HasSuffix(key, ".block_count") || strings.HasSuffix(key, ".nextn_predict_layers")) &&
+		!strings.HasPrefix(key, "general.") && !strings.HasPrefix(key, "clip."):
 		if n := unsigned(kind, b); n > 0 {
 			widths[key] = n
 		}

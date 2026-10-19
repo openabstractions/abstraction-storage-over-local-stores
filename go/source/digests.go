@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	cas "github.com/openabstractions/abstraction-cas/go"
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/go/privatedir"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
@@ -129,9 +132,17 @@ func (d *Digests) reloadLocked() {
 	if err != nil {
 		return
 	}
+	if at, ok := parseRecord(b); ok {
+		d.at = at
+	}
+}
+
+// parseRecord reads a record file's entries. A record of another version or
+// one that does not parse answers false.
+func parseRecord(b []byte) (map[string]digestEntry, bool) {
 	var doc digestDocument
 	if json.Unmarshal(b, &doc) != nil || doc.Version != digestRecordVersion {
-		return
+		return nil, false
 	}
 	at := make(map[string]digestEntry, len(doc.Files))
 	for _, e := range doc.Files {
@@ -139,7 +150,7 @@ func (d *Digests) reloadLocked() {
 			at[e.Path] = e
 		}
 	}
-	d.at = at
+	return at, true
 }
 
 // Forget drops path's recorded digest, in this process and in the record
@@ -156,9 +167,8 @@ func (d *Digests) Forget(path string) bool {
 	if _, ok := d.at[path]; !ok {
 		return false
 	}
-	delete(d.at, path)
 	//unchecked: as in work, a failed write loses only the record's survival across a restart
-	d.save()
+	d.change(func(at map[string]digestEntry) { delete(at, path) })
 	return true
 }
 
@@ -231,10 +241,8 @@ func (d *Digests) work() {
 		}
 		delete(d.failed, key.Path)
 		key.SHA256 = sum
-		d.reloadLocked()
-		d.at[key.Path] = key
 		//unchecked: the digest is right whether or not the record file is written; a failed write loses only the record's survival across a restart of the provider
-		d.save()
+		d.change(func(at map[string]digestEntry) { at[key.Path] = key })
 	}
 	d.working = false
 	d.idle.Broadcast()
@@ -347,7 +355,13 @@ func (d *Digests) Keep(root string, seen map[string]bool) {
 	}
 	if dropped {
 		//unchecked: as in work, a failed write loses only the record's survival across a restart
-		d.save()
+		d.change(func(at map[string]digestEntry) {
+			for p := range at {
+				if strings.HasPrefix(p, prefix) && !seen[p] {
+					delete(at, p)
+				}
+			}
+		})
 	}
 }
 
@@ -391,52 +405,61 @@ func hashFile(key digestEntry) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// save writes the record into its private folder beside its final name and
-// renames it into place, so a reader never sees half a record.
-func (d *Digests) save() error {
+// change applies edit to the record under the record's cas lock, to the
+// entries the file holds at that moment, so another process's write between
+// this process's reads stays. The file is replaced whole, so a reader never
+// sees half a record. A record that cannot be written keeps the edit in this
+// process and logs why.
+func (d *Digests) change(edit func(map[string]digestEntry)) error {
 	if d.file == "" {
+		edit(d.at)
 		return nil
 	}
-	doc := digestDocument{Version: digestRecordVersion, Files: make([]digestEntry, 0, len(d.at))}
-	for _, e := range d.at {
-		doc.Files = append(doc.Files, e)
+	recordWriting(d)
+	if err := privatedir.Ensure(filepath.Dir(d.file)); err != nil {
+		log.Printf("source: digest record %s kept in this process only: %v", d.file, err)
+		edit(d.at)
+		return err
 	}
-	sort.Slice(doc.Files, func(i, j int) bool { return doc.Files[i].Path < doc.Files[j].Path })
-	b, err := json.MarshalIndent(doc, "", " ")
+	var next map[string]digestEntry
+	err := cas.Change(d.file, func(cur []byte) ([]byte, error) {
+		at, ok := parseRecord(cur)
+		if !ok {
+			// A record that does not parse is rewritten from the entries
+			// this process holds.
+			if len(cur) > 0 {
+				log.Printf("source: digest record %s does not parse; rewriting it from %d held entries", d.file, len(d.at))
+			}
+			at = maps.Clone(d.at)
+		}
+		edit(at)
+		doc := digestDocument{Version: digestRecordVersion, Files: make([]digestEntry, 0, len(at))}
+		for _, e := range at {
+			doc.Files = append(doc.Files, e)
+		}
+		sort.Slice(doc.Files, func(i, j int) bool { return doc.Files[i].Path < doc.Files[j].Path })
+		b, err := json.MarshalIndent(doc, "", " ")
+		if err != nil {
+			return nil, err
+		}
+		next = at
+		return append(b, '\n'), nil
+	})
 	if err != nil {
+		log.Printf("source: digest record %s kept in this process only: %v", d.file, err)
+		edit(d.at)
 		return err
 	}
-	dir := filepath.Dir(d.file)
-	if err := privatedir.Ensure(dir); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".digests-*.json")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	if _, err := tmp.Write(append(b, '\n')); err != nil {
-		//unchecked: the write already failed; closing and removing the temporary file is cleanup whose own failure adds nothing
-		tmp.Close()
-		//unchecked: cleanup of the temporary file after a failed write
-		os.Remove(name)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		//unchecked: cleanup of the temporary file after a failed close
-		os.Remove(name)
-		return err
-	}
-	if err := os.Rename(name, d.file); err != nil {
-		//unchecked: cleanup of the temporary file after a failed rename
-		os.Remove(name)
-		return err
-	}
+	d.at = next
 	if info, err := os.Stat(d.file); err == nil {
 		d.seen = recordState{size: info.Size(), modified: info.ModTime().UnixNano()}
 	}
 	return nil
 }
+
+// recordWriting runs before a record write; tests replace it to place another
+// writer's write there.
+var recordWriting = func(*Digests) {}
 
 // DigestRecordPath is where inventoryd keeps its digest record: a folder
 // private to this account in the per-user cache class under LocalData,
