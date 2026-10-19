@@ -17,10 +17,12 @@ import (
 	"runtime"
 	"strings"
 
+	configclient "github.com/openabstractions/abstraction-config/go/client"
 	"github.com/openabstractions/abstraction-facade/go-core/bootstrap"
 	"github.com/openabstractions/abstraction-facade/go-core/crashoutput"
 	"github.com/openabstractions/abstraction-identity/fileid"
 	"github.com/openabstractions/abstraction-identity/listen"
+	"github.com/openabstractions/abstraction-provider-kit/go/providerhost"
 	"github.com/openabstractions/abstraction-storage/go/layout"
 
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/extra"
@@ -313,6 +315,17 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	adapters := serveAdapters(*configRootsOnly)
+	// A store provider reads the store folder setting beside its
+	// configuration file's extra_roots, which stays its fallback.
+	var roots *storeRoots
+	configEndpoint := getenv("ABSTRACTION_CONFIG_ENDPOINT")
+	if configEndpoint != "" && *configRootsOnly {
+		roots = &storeRoots{record: filepath.Join(filepath.Dir(env.DigestRecordPath()), "store-roots.json"),
+			state: storeRootsState(env), stages: modelStages(layout.Current()), serves: servedStores(env.Config), written: writtenStores(env),
+			//unchecked: a log line on stderr
+			logf: func(err error) { fmt.Fprintf(stderr, "inventoryd serve: %v\n", err) }}
+		adapters = []source.Adapter{configuredRoots{Adapter: adapters[0], roots: roots}}
+	}
 	take := func() snapshot.Result { return snapshot.Take(env, adapters) }
 	pictureReload := false
 	explicitConfig := false
@@ -325,14 +338,18 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	}
 	src := service.New(take)
 	src.Hash = env.Digests.Request
-	if *configRootsOnly && !pictureReload {
-		roots := make([]string, 0, len(env.Config.ExtraRoots))
-		for _, root := range env.Config.ExtraRoots {
-			if root.Path != "" {
-				roots = append(roots, env.Expand(root.Path))
-			}
+	if roots != nil {
+		config := configclient.NewWithTransport(listen.FrameClient{Endpoint: configEndpoint,
+			Server: providerhost.RuntimeServer(getenv)})
+		//unchecked: a log line on stderr; the watch keeps running
+		logf := func(err error) { fmt.Fprintf(stderr, "inventoryd serve: %v\n", err) }
+		if err := readStoreRoots(ctx, config, roots); err != nil {
+			logf(err)
 		}
-		stopObservation := src.WatchFixedRoots(ctx, roots, func(beforeListing func(string)) snapshot.Result {
+		go watchStoreRoots(ctx, config, roots, logf)
+	}
+	if *configRootsOnly && !pictureReload {
+		stopObservation := src.WatchFixedRoots(ctx, watchedRoots(env, roots), func(beforeListing func(string)) snapshot.Result {
 			selected := env
 			selected.BeforeListing = beforeListing
 			return snapshot.Take(selected, adapters)
@@ -397,4 +414,108 @@ func serveEndpoint(value string) (string, error) {
 		return "", fmt.Errorf("resolve short endpoint (names use [a-z0-9-]+; use an explicit absolute endpoint path for other names): %w", err)
 	}
 	return address, nil
+}
+
+// watchedRoots is each folder the configuration file names and each folder
+// a store root was accepted at, once each.
+func watchedRoots(env source.Env, roots *storeRoots) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(dir string) {
+		if dir != "" && !seen[filepath.Clean(dir)] {
+			seen[filepath.Clean(dir)] = true
+			out = append(out, dir)
+		}
+	}
+	for _, root := range env.Config.ExtraRoots {
+		if root.Path != "" {
+			add(env.Expand(root.Path))
+		}
+	}
+	if roots != nil {
+		roots.mu.Lock()
+		for _, root := range roots.roots {
+			if root.Refusal == "" {
+				add(root.Folder)
+			}
+		}
+		roots.mu.Unlock()
+	}
+	return out
+}
+
+// storeRootsState is the folders a configured store root may neither be
+// inside nor contain: inventoryd's own state, OA's provider and engine state
+// under the account data folder, and OA's other state folders.
+func storeRootsState(env source.Env) []string {
+	state := []string{filepath.Dir(env.DigestRecordPath())}
+	if dir, err := layout.DefaultProviderStateRoot(); err == nil {
+		state = append(state, filepath.Dir(dir))
+	}
+	if dir, err := layout.SetupConfig(); err == nil {
+		state = append(state, filepath.Dir(dir))
+	}
+	return append(state, oaStateFolders(layout.Current())...)
+}
+
+// modelStages is Setup's model stages folder on platform p, the one OA
+// folder a store root may sit in: %LOCALAPPDATA%\oa\m on Windows and
+// D/models on macOS and Linux.
+func modelStages(p layout.Platform) string {
+	r, err := layout.Resolve(p)
+	if err != nil {
+		return ""
+	}
+	dir, err := r.PathBound(layout.ModelStages)
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+// oaStateFolders lists OA's account and machine state folders on platform
+// p, from the layout package. A folder the platform cannot answer is skipped.
+func oaStateFolders(p layout.Platform) []string {
+	var out []string
+	add := func(dirs ...string) {
+		for _, dir := range dirs {
+			if dir != "" {
+				out = append(out, dir)
+			}
+		}
+	}
+	if r, err := layout.Resolve(p); err == nil {
+		add(r.Data, r.Runtime, r.Config, r.Cache, r.Logs, r.Install, r.Tmp, r.SocketsFallback(), r.Setup(), r.MCPGateway())
+		for _, kind := range []layout.Kind{layout.EngineSockets, layout.GPUEngines, layout.GPUProviderState} {
+			if dir, err := r.PathBound(kind); err == nil {
+				add(dir)
+			}
+		}
+	}
+	if local, roaming, err := layout.WindowsAccountFolders(p); err == nil {
+		add(layout.AccountStateRootNames(local, roaming)...)
+	}
+	if m, err := layout.ResolveMachine(p); err == nil {
+		add(m.Root, m.State, filepath.Dir(m.OldConfigFile))
+	}
+	return out
+}
+
+// servedStores are the stores this inventoryd's configuration file names:
+// the stores its registration lists.
+func servedStores(config source.Config) map[string]bool {
+	out := map[string]bool{}
+	for _, root := range config.ExtraRoots {
+		out[root.Store] = true
+	}
+	return out
+}
+
+// writtenStores is each store's folder as the configuration file names it.
+func writtenStores(env source.Env) map[string]string {
+	out := map[string]string{}
+	for _, root := range env.Config.ExtraRoots {
+		out[root.Store] = env.Expand(root.Path)
+	}
+	return out
 }
