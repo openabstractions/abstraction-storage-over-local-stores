@@ -19,7 +19,7 @@ import (
 	"github.com/openabstractions/abstraction-storage/go/layout"
 
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/internal/fixture"
-	"github.com/openabstractions/abstraction-storage-over-local-stores/go/internal/personfolders"
+	"github.com/openabstractions/abstraction-identity/testisolation/personfolders"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/service"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
 )

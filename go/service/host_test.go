@@ -29,7 +29,7 @@ func liveHost(t *testing.T, owner string) (*Host, *content.InventorySourceClient
 	if runtime.GOOS == "darwin" {
 		t.Skip("Program process/path evidence is not implemented on macOS")
 	}
-	home := fixture.Home(t, "ollama", "hf", "comfyui")
+	home := fixture.Home(t, "ollama", "hf", "lmstudio")
 	env := fixture.Env(home, nil)
 	src := New(func() snapshot.Result { return snapshot.Take(env, snapshot.Adapters()) })
 	endpoint := listen.Endpoint(fmt.Sprintf("inventoryd-test-%d-%d", os.Getpid(), serial.Add(1)))

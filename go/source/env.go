@@ -39,9 +39,10 @@ type Env struct {
 
 // Config is the operator's configuration for stores with no fixed location.
 type Config struct {
-	// ComfyUI lists ComfyUI installation directories (the directory holding
-	// main.py and models/).
-	ComfyUI []string `json:"comfyui"`
+	// RetiredComfyUI holds the "comfyui" key earlier releases read. It is
+	// accepted so such a file still loads, and nothing reads it: the
+	// app's own OpenAbstractions package serves those folders.
+	RetiredComfyUI []string `json:"comfyui"`
 	// RetiredSwarmUI holds the "swarmui" key earlier releases read. It is
 	// accepted so such a file still loads, and nothing reads it.
 	RetiredSwarmUI []string `json:"swarmui"`

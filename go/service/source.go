@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	identity "github.com/openabstractions/abstraction-identity"
 	storage "github.com/openabstractions/abstraction-storage/go"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 	watch "github.com/openabstractions/abstraction-watch/go"
@@ -25,6 +27,7 @@ import (
 
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/snapshot"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
+	storagedigest "github.com/openabstractions/abstraction-storage/go/digest"
 )
 
 // Limits the contract states for inventory-source@1 calls.
@@ -48,6 +51,9 @@ type Source struct {
 	// Hash requests one on-demand hash of a weights file (LS-13,
 	// source.Digests.Request); nil hashes nothing.
 	Hash func(path string, size int64, modified time.Time) error
+	// Rehash queues one background recheck of a file a reader reported
+	// damaged (source.Digests.Recheck); nil rechecks nothing.
+	Rehash func(path string, done func(before, after string)) error
 
 	// TakeWait bounds how long a call waits for an observation still in
 	// progress when an earlier one has finished; the call then answers with
@@ -111,6 +117,16 @@ func (s *Source) observeNow() (r snapshot.Result, stale bool) {
 	case <-timer.C:
 		return *last, true
 	}
+}
+
+// lastObserved is the last finished observation, if there is one.
+func (s *Source) lastObserved() (snapshot.Result, bool) {
+	s.takeMu.Lock()
+	defer s.takeMu.Unlock()
+	if s.last == nil {
+		return snapshot.Result{}, false
+	}
+	return *s.last, true
 }
 
 func (s *Source) takeWait() time.Duration {
@@ -463,6 +479,76 @@ func (s *Source) requestHash(r snapshot.Result, m content.Manifest) {
 		//unchecked: a refused request (a remote volume, an unreadable file) leaves the entry without a digest, which is the answer the caller already has
 		_ = s.Hash(full, info.Size(), info.ModTime())
 	}
+}
+
+// Recheck answers at once and queues a background hash of each local file
+// that carries digest: the files of manifest or stray object target, or of
+// every manifest and stray object when target is empty. A file whose bytes
+// hash to another digest is journaled as removed and added on its target,
+// so Observe reports it; the next listing shows the bytes' digest. Nothing
+// is removed. The files come from the last finished observation; only a
+// source that has none yet observes for the report.
+func (s *Source) Recheck(digest, target string) (content.SourcePage, error) {
+	if !storagedigest.Valid(digest) || len(target) > 1024 {
+		return refusal(content.SourcePageOutcomeInvalid), nil
+	}
+	s.mu.Lock()
+	cursor := s.cursorLocked()
+	s.mu.Unlock()
+	page := content.SourcePage{Outcome: content.SourcePageOutcomePage, Stores: []content.Store{}, Manifests: []content.ManifestHolders{},
+		Objects: []content.ObjectHolders{}, Dangling: []content.Dangling{}, Changes: []content.SourceChange{}, Complete: true, Cursor: cursor}
+	if s.Rehash == nil {
+		return page, nil
+	}
+	r, ok := s.lastObserved()
+	if !ok {
+		r, _ = s.observeNow()
+	}
+	roots := map[string]string{}
+	for _, st := range r.Page.Stores {
+		if st.Present && st.Placement == content.PlacementLocal {
+			roots[st.Name] = st.Locator
+		}
+	}
+	queue := func(store, locator, changed string) {
+		root := roots[store]
+		if root == "" || locator == "" || strings.Contains(locator, "!/") {
+			return
+		}
+		full := filepath.Join(root, filepath.FromSlash(locator))
+		if !identity.PathNameWithin(filepath.Clean(full), filepath.Clean(root)) {
+			return
+		}
+		err := s.Rehash(full, func(before, after string) {
+			if after == "" || storagedigest.Normalize(after) == storagedigest.Normalize(digest) {
+				return
+			}
+			s.mu.Lock()
+			s.appendLocked(content.SourceChange{Kind: content.SourceChangeKindRemoved, Target: changed})
+			s.appendLocked(content.SourceChange{Kind: content.SourceChangeKindAdded, Target: changed})
+			s.mu.Unlock()
+			s.observe.Advance()
+		})
+		if err != nil {
+			slog.Warn("inventoryd: a reported file is not rechecked", "file", full, "error", err)
+		}
+	}
+	for _, m := range r.Page.Manifests {
+		if target != "" && m.Manifest.ID != target {
+			continue
+		}
+		for _, e := range m.Manifest.Entries {
+			if e.Digest == digest {
+				queue(m.Manifest.Store, e.Locator, m.Manifest.ID)
+			}
+		}
+	}
+	for _, o := range r.Page.Objects {
+		if o.Object.Digest == digest && (target == "" || ObjectTarget(o) == target) {
+			queue(o.Store, o.Object.Locator, ObjectTarget(o))
+		}
+	}
+	return page, nil
 }
 
 // Remove is unsupported: inventoryd lists no remove capability and never

@@ -32,9 +32,10 @@ bin/inventoryd serve --endpoint inventoryd-v1
 ## What it reads
 
 The full list is Ollama,
-Hugging Face's hub cache, Lemonade, LM Studio, ComfyUI, FastFlowLM, Jan, Stability
+Hugging Face's hub cache, Lemonade, LM Studio, FastFlowLM, Jan, Stability
 Matrix, Pinokio, operator-named directories and ASUS's AI model
-folders (MuseTree's among them). For each it reports what the store holds and
+folders (MuseTree's among them). ComfyUI's folders come from the
+OpenAbstractions for ComfyUI package, which serves them itself. For each it reports what the store holds and
 which program's own index says depends on it. It reads
 directory listings, sizes, modification times, each program's own index files
 and the key-value header of each GGUF weight file, which is where a model
@@ -62,7 +63,7 @@ source into `Inventory`, which applications read under
   `.lemonade_registry.json` and `user_models.json` selections become holds,
   a `models_dir` of its own, its `extra_models_dir`, and ModelScope
   repositories it downloads into the cache as `modelscope--models--<org>--<repo>`),
-  `lmstudio`, `comfyui`, `fastflowlm`, `jan`, `stabilitymatrix`, `pinokio`,
+  `lmstudio`, `fastflowlm`, `jan`, `stabilitymatrix`, `pinokio`,
   `extra` (operator-named directories from configuration and
   `ABSTRACTION_MODEL_ROOTS`), `asusai` (`%ProgramData%\ASUS\AICreator`,
   `LLMServer\models` and `WhisperRecorder\models`, read against a pin table of
@@ -101,7 +102,7 @@ source into `Inventory`, which applications read under
   their observations into one `Result`: the contract records
   (`content.SourceDescription`, `content.SourcePage`) plus per-store
   `Summary` totals, in report order `ollama, huggingface, lemonade, lmstudio,
-  comfyui, fastflowlm, jan, stabilitymatrix, pinokio, extra, asusai`
+  fastflowlm, jan, stabilitymatrix, pinokio, extra, asusai`
   ([`go/snapshot/snapshot.go`](go/snapshot/snapshot.go)).
 - **`go/internal/`** — `fixture`, a synthetic machine used only by this
   module's own tests.
@@ -133,7 +134,7 @@ rechecked against the connecting peer: a caller of another account reads
 `caller_unavailable`, and a caller below the platform's [Program](https://openabstractions.github.io/reference.html#concept-identity.listener-program-need) proof is
 `identity_required` ([`go/service/host.go`](go/service/host.go)).
 `--config FILE` (or `$INVENTORYD_CONFIG`) names an optional JSON file for
-stores with no fixed location — `comfyui`, `stability_matrix`,
+stores with no fixed location — `stability_matrix`,
 `pinokio`, `fastflowlm` and `extra_roots`; `ABSTRACTION_MODEL_ROOTS` adds
 extra roots the same way `abstraction-model`'s own inventory already honours
 them. Running `inventoryd help` (or with no arguments) prints the current
@@ -197,7 +198,7 @@ reads with it what the provider sees without standing up a listener.
 LS-12's digest record private to this account) and `go/trustedpath`
 (ID-D2, LS-12's owner and access check), `golang.org/x/sys` (file identity, delete-sharing reads and the
 owner check on Windows). The ComfyUI and Jan index files are read by the
-in-house `internal/indexyaml`.
+in-house `indexyaml`.
 
 ## Licence
 

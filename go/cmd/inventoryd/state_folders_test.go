@@ -94,8 +94,8 @@ func TestOAStateFoldersCoverEveryStateFolder(t *testing.T) {
 		}, []string{"/home/p/.local/share/openabstractions/models"}, "/home/p/.local/share/openabstractions/models"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := oaStateFolders(tc.p)
-			if stages := modelStages(tc.p); stages != tc.stages {
+			got := source.OAStateFolders(tc.p)
+			if stages := source.ModelStages(tc.p); stages != tc.stages {
 				t.Errorf("model stages %q, want %q", stages, tc.stages)
 			}
 			for _, want := range tc.want {

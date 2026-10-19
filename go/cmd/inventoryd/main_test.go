@@ -40,7 +40,7 @@ func TestHelpIsTheDefault(t *testing.T) {
 	}
 	for _, cmd := range []string{"snapshot", "serve"} {
 		var out, errOut bytes.Buffer
-		if code := run([]string{cmd, "--help"}, &out, &errOut, noEnv); code != 0 || !strings.Contains(out.String(), "--config") || !strings.Contains(out.String(), `"comfyui"`) {
+		if code := run([]string{cmd, "--help"}, &out, &errOut, noEnv); code != 0 || !strings.Contains(out.String(), "--config") || !strings.Contains(out.String(), `"pinokio"`) {
 			t.Fatalf("%s help %d %q", cmd, code, out.String())
 		}
 		if cmd == "serve" && !strings.Contains(out.String(), "--ignore-environment-roots") {

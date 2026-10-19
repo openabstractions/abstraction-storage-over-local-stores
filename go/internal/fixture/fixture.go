@@ -22,7 +22,23 @@ import (
 // Testdata is the corpus directory.
 func Testdata() string {
 	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "..", "..", "testdata")
+	if filepath.IsAbs(file) {
+		return filepath.Join(filepath.Dir(file), "..", "..", "testdata")
+	}
+	// A build with -trimpath records the module path here. go test runs in
+	// the package folder, below the module root that holds testdata.
+	dir, err := os.Getwd()
+	for err == nil {
+		if _, statErr := os.Stat(filepath.Join(dir, "go.mod")); statErr == nil {
+			return filepath.Join(dir, "testdata")
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "testdata"
 }
 
 // Home copies the named fixture homes into one temporary directory and returns
@@ -32,7 +48,6 @@ func Testdata() string {
 // 260-character limit inside a worktree checkout:
 //
 //	~hub       top-level directory   .cache/huggingface/hub
-//	~amd       top-level directory   AppData/Local/AMD/AI_Bundle/ComfyUI/ComfyUI
 //	~roaming   top-level directory   AppData/Roaming
 //	%N.label%  path or file content  first N hex characters of sha256(label)
 //	{{ROOT}}   file content          the temporary home, forward slashes
@@ -53,7 +68,6 @@ func Home(t testing.TB, names ...string) string {
 
 var aliases = map[string]string{
 	"~hub":     ".cache/huggingface/hub",
-	"~amd":     "AppData/Local/AMD/AI_Bundle/ComfyUI/ComfyUI",
 	"~roaming": "AppData/Roaming",
 }
 

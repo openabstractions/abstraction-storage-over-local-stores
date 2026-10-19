@@ -1,6 +1,4 @@
 name	program	locator	rule	present	placement	domain	errors
-comfyui	comfyui	{{ROOT}}/AppData/Local/AMD/AI_Bundle/ComfyUI/ComfyUI/models	default location of the AMD AI bundle	true	local		
-comfyui-extra:a111	comfyui	{{ROOT}}/stable-diffusion-webui	claim by comfyui: {{ROOT}}/AppData/Local/AMD/AI_Bundle/ComfyUI/ComfyUI/extra_model_paths.yaml a111.checkpoints	true	local		
 fastflowlm	fastflowlm	{{ROOT}}/.flm/models	default location ~/.flm/models	true	local		
 huggingface	huggingface	{{ROOT}}/.cache/huggingface/hub	default location ~/.cache/huggingface/hub	true	local		
 jan	jan	{{ROOT}}/AppData/Roaming/Jan/data/llamacpp/models	default data folder Jan/data	true	local		malformed_index broken/model.yml

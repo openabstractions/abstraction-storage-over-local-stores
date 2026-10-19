@@ -328,7 +328,7 @@ func ReadRepo(o *source.StoreObservation, env source.Env, root, dir, holder, at 
 			}
 			descriptor := source.Named(name+":"+k, source.FormatOf(k), holder)
 			if len(fs) > 0 {
-				if g, ok := env.Header(filepath.Join(root, filepath.FromSlash(fs[0].locator))); ok {
+				if g, ok := env.FileFacts(filepath.Join(revDir, filepath.FromSlash(fs[0].rel)), descriptor.Format); ok {
 					descriptor = descriptor.WithHeader(g)
 				}
 			}

@@ -17,7 +17,7 @@ import (
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
 )
 
-var every = []string{"ollama", "hf", "lmstudio", "comfyui", "fastflowlm", "jan", "stabilitymatrix", "pinokio", "extra"}
+var every = []string{"ollama", "hf", "lmstudio", "fastflowlm", "jan", "stabilitymatrix", "pinokio", "extra"}
 
 func machine(t *testing.T) source.Env {
 	home := fixture.Home(t, every...)
@@ -52,14 +52,14 @@ func TestEveryStoreOnOneMachine(t *testing.T) {
 		}
 	}
 	fixture.Equal(t, "present stores", names, []string{
-		"ollama", "huggingface", "lemonade-cache", "lemonade-extra", "lmstudio", "comfyui", "fastflowlm", "jan",
-		"stabilitymatrix", "pinokio", "nas", "comfyui-extra:a111",
+		"ollama", "huggingface", "lemonade-cache", "lemonade-extra", "lmstudio", "fastflowlm", "jan",
+		"stabilitymatrix", "pinokio", "nas",
 	})
 	d := r.Description
 	if d.Outcome != content.SourceDescriptionOutcomeDescribed || d.Name != "inventoryd" || len(d.Stores) != len(r.Stores) || !contains(d.Capabilities, "snapshot") || !contains(d.Capabilities, "observe") || !contains(d.Capabilities, "verify") || contains(d.Capabilities, "remove") {
 		t.Fatalf("source description %+v", d)
 	}
-	for _, scheme := range []string{"ollama", "hf", "lmstudio", "comfyui", "flm", "jan"} {
+	for _, scheme := range []string{"ollama", "hf", "lmstudio", "flm", "jan"} {
 		if !contains(d.Schemes, scheme) {
 			t.Fatalf("scheme %s missing from %v", scheme, d.Schemes)
 		}
@@ -68,27 +68,6 @@ func TestEveryStoreOnOneMachine(t *testing.T) {
 		if s.Placement != content.PlacementLocal || s.Domain != "" {
 			t.Fatalf("a store inventoryd reads is local with an empty domain: %+v", s)
 		}
-	}
-
-	comfy, comfySummary := store(t, r, "comfyui")
-	fixture.Equal(t, "sd15 holders", fixture.Holders(fixture.MustManifest(t, comfy, "comfyui", "checkpoints/sd15.safetensors")), []string{"comfyui"})
-	if comfySummary.UnheldObjects != 1 || comfySummary.UnheldBytes != 1500 || comfySummary.PartialObjects != 1 {
-		t.Fatalf("comfyui summary %+v", comfySummary)
-	}
-
-	// extra_model_paths.yaml points outside ComfyUI: the A1111 tree is a store and ComfyUI holds what the yaml names.
-	a1111, _ := store(t, r, "comfyui-extra:a111")
-	if !fixture.SamePath(a1111.Locator, filepath.Join(env.Home, "stable-diffusion-webui")) {
-		t.Fatalf("a1111 root %s", a1111.Locator)
-	}
-	fixture.Equal(t, "v15 holders", fixture.Holders(fixture.MustManifest(t, a1111, "comfyui", "models/Stable-diffusion/v1-5.safetensors")), []string{"comfyui"})
-	fixture.Equal(t, "lora holders", fixture.Holders(fixture.MustManifest(t, a1111, "comfyui", "models/Lora/detail.safetensors")), []string{"comfyui"})
-	// A pickle is listed and never a manifest (CONTRACT.md LS-1).
-	if _, ok := fixture.Manifest(a1111, "comfyui", "models/ESRGAN/upscale.pth"); ok {
-		t.Fatal("the ESRGAN pickle is offered as a model")
-	}
-	if _, ok := fixture.Object(a1111, "models/ESRGAN/upscale.pth"); !ok {
-		t.Fatal("the ESRGAN pickle is not listed")
 	}
 
 	// Stability Matrix's ComfyUI package is a comfyui holder with its own instance.
@@ -113,7 +92,7 @@ func TestEveryStoreOnOneMachine(t *testing.T) {
 	}
 	sort.Strings(dangling)
 	fixture.Equal(t, "dangling", dangling, []string{
-		"comfyui LyCORIS", "comfyui VAE", "forge gone",
+		"forge gone",
 		"lemonade Tiny-GGUF:Q3_K_M", "ollama sha256:" + fixture.Label("ollama-missing", 64),
 	})
 
@@ -125,10 +104,6 @@ func TestEveryStoreOnOneMachine(t *testing.T) {
 	sort.Strings(strays)
 	partial := fixture.Label("ollama-partial", 64)
 	fixture.Equal(t, "strays", strays, []string{
-		"comfyui checkpoints/SDXL/sd_xl_base_1.0.safetensors.part",
-		// Pickles are listed and never manifests (CONTRACT.md LS-1).
-		"comfyui-extra:a111 models/ESRGAN/upscale.pth",
-		"comfyui-extra:a111 models/Stable-diffusion/unlisted-root.ckpt",
 		"fastflowlm Half-NPU/model.q4nx.part",
 		"huggingface models--acme--Partial-GGUF/blobs/" + fixture.Label("partial-etag", 64) + ".incomplete",
 		"ollama blobs/sha256-" + fixture.Label("ollama-orphan", 64),
@@ -189,15 +164,19 @@ func TestUnreadableFileIsListed(t *testing.T) {
 		t.Skip("mode 000 does not deny reads on Windows; the ACL variant belongs to the conformance corpus")
 	}
 	env := machine(t)
-	p := filepath.Join(env.Home, "AppData", "Local", "AMD", "AI_Bundle", "ComfyUI", "ComfyUI", "models", "checkpoints", "sd15.safetensors")
+	p := filepath.Join(env.Home, "LMStudioModels", "acme", "Tiny-GGUF", "Tiny-Q4_K_M.gguf")
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(p, 0); err != nil {
 		t.Fatal(err)
 	}
 	defer os.Chmod(p, 0o644)
 	r := snapshot.Take(env, snapshot.Adapters())
-	comfy, _ := store(t, r, "comfyui")
-	o, ok := fixture.Object(comfy, "checkpoints/sd15.safetensors")
-	if !ok || o.Size != 4000 {
+	lms, _ := store(t, r, "lmstudio")
+	o, ok := fixture.Object(lms, "acme/Tiny-GGUF/Tiny-Q4_K_M.gguf")
+	if !ok || o.Size != info.Size() {
 		t.Fatalf("unreadable file %+v", o)
 	}
 }
@@ -265,7 +244,7 @@ func TestStoresNamesEveryAdapterStore(t *testing.T) {
 	r := snapshot.Take(env, snapshot.Adapters())
 	var checked []string
 	for _, s := range r.Stores {
-		if strings.Contains(s.Name, "#") || strings.HasPrefix(s.Name, "comfyui-extra:") || s.Name == "nas" {
+		if strings.Contains(s.Name, "#") || s.Name == "nas" {
 			continue
 		}
 		checked = append(checked, s.Name)
@@ -273,7 +252,7 @@ func TestStoresNamesEveryAdapterStore(t *testing.T) {
 			t.Errorf("adapter store %q is missing from snapshot.Stores", s.Name)
 		}
 	}
-	if !slices.Contains(checked, "jan-external") || len(checked) < 11 {
+	if !slices.Contains(checked, "jan-external") || len(checked) < 10 {
 		t.Fatalf("checked stores %v, want the fixture's fixed names and jan-external", checked)
 	}
 }

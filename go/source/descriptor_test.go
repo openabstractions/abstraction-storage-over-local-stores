@@ -99,7 +99,7 @@ func TestDescriptorReadsAGGUFHeaderAndSkipsOtherFormats(t *testing.T) {
 		t.Fatalf("name fields wrong: %v", got)
 	}
 	if got := env.Descriptor(other, "sd15.safetensors", "comfyui"); got["architecture"] != "" || got["format"] != "safetensors" {
-		t.Fatalf("a safetensors file was read as a header: %v", got)
+		t.Fatalf("a safetensors file stating nothing got an architecture: %v", got)
 	}
 }
 

@@ -19,7 +19,6 @@ import (
 	identity "github.com/openabstractions/abstraction-identity"
 
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/asusai"
-	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/comfyui"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/extra"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/fastflowlm"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/huggingface"
@@ -78,7 +77,7 @@ type Result struct {
 // Adapters is every adapter, in report order.
 func Adapters() []source.Adapter {
 	return []source.Adapter{
-		ollama.New(), huggingface.New(), lemonade.New(), lmstudio.New(), comfyui.New(), fastflowlm.New(),
+		ollama.New(), huggingface.New(), lemonade.New(), lmstudio.New(), fastflowlm.New(),
 		jan.New(), stabilitymatrix.New(), pinokio.New(), extra.New(), asusai.New(),
 	}
 }
@@ -88,7 +87,7 @@ func Adapters() []source.Adapter {
 // Additional installations, configured model trees and operator roots
 // take names known only on the machine.
 var Stores = []string{
-	ollama.New().Program(), "ollama-service", huggingface.New().Program(), "huggingface-default", lmstudio.New().Program(), comfyui.New().Program(), fastflowlm.New().Program(),
+	ollama.New().Program(), "ollama-service", huggingface.New().Program(), "huggingface-default", lmstudio.New().Program(), fastflowlm.New().Program(),
 	jan.New().Program(), "jan-mlx", "jan-external", "lemonade-cache", "lemonade-models", "lemonade-extra",
 	"asus-aicreator", "asus-llmserver", "asus-whisperrecorder",
 	stabilitymatrix.New().Program(), pinokio.New().Program(),
@@ -149,7 +148,9 @@ func Take(env source.Env, adapters []source.Adapter) Result {
 		}
 		for _, s := range d.Stores {
 			s.Name = unique(s.Name)
-			observed = append(observed, a.Observe(s, env))
+			o := a.Observe(s, env)
+			source.PreferRechecked(env, &o)
+			observed = append(observed, o)
 		}
 		if len(d.Errors) > 0 {
 			// Configuration failures that name no store travel on a Store

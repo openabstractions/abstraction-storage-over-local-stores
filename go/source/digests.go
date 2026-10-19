@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -44,10 +45,18 @@ type Digests struct {
 	reader bool
 	// failed holds the last hashing failure per path, for the stamp it was
 	// taken at; a new stamp queues the file again.
-	failed  map[string]digestFailure
+	failed map[string]digestFailure
+	// waiting holds the files a caller waits for: an on-demand request or
+	// a recheck. Its own worker reads them beside the worker of queue,
+	// which holds the hashes a listing asks for in the background, so a
+	// load's hash never waits behind a listing's large file.
+	waiting []digestEntry
 	queue   []digestEntry
 	queued  map[string]bool
-	working bool
+	// rechecks holds the callers waiting for a recheck of each path.
+	rechecks map[string][]func(before, after string)
+	// working is whether the worker of queue, then of waiting, runs.
+	working [2]bool
 	ran     bool
 	idle    *sync.Cond
 }
@@ -60,6 +69,9 @@ type digestEntry struct {
 	Modified string `json:"modified"`
 	Stamp    string `json:"stamp"`
 	SHA256   string `json:"sha256"`
+	// Rechecked marks a digest a recheck took after a reader reported
+	// other bytes; that file is not rechecked again at this stamp.
+	Rechecked bool `json:"rechecked,omitempty"`
 }
 
 type digestFailure struct {
@@ -182,6 +194,11 @@ func (d *Digests) Forget(path string) bool {
 // answers the error that hash met until its stamp changes. Stamps are cache
 // invalidators with identity.FileStamp's limitations, not content proofs.
 func (d *Digests) SHA256(path string, size int64, modified time.Time) (string, error) {
+	return d.sha256(path, size, modified, false)
+}
+
+// sha256 is SHA256; waited queues the file ahead of every background hash.
+func (d *Digests) sha256(path string, size int64, modified time.Time, waited bool) (string, error) {
 	if d == nil {
 		return "", errors.New("no digest record: pinned files are not hashed")
 	}
@@ -207,15 +224,61 @@ func (d *Digests) SHA256(path string, size int64, modified time.Time) (string, e
 	if d.reader {
 		return "", ErrPending
 	}
-	if !d.queued[path] {
-		d.queued[path] = true
-		d.queue = append(d.queue, key)
-		if !d.working {
-			d.working = true
-			go d.work()
-		}
-	}
+	d.enqueueLocked(key, waited)
 	return "", ErrPending
+}
+
+// enqueueLocked queues key for the worker and starts it. A waited file goes
+// ahead of every background hash; one the background queue already holds
+// moves ahead.
+func (d *Digests) enqueueLocked(key digestEntry, waited bool) {
+	if d.queued[key.Path] {
+		if !waited {
+			return
+		}
+		at := slices.IndexFunc(d.queue, func(e digestEntry) bool { return e.Path == key.Path })
+		if at < 0 {
+			return
+		}
+		d.queue = slices.Delete(d.queue, at, at+1)
+	}
+	d.queued[key.Path] = true
+	if waited {
+		d.waiting = append(d.waiting, key)
+	} else {
+		d.queue = append(d.queue, key)
+	}
+	if lane := laneOf(waited); !d.working[lane] {
+		d.working[lane] = true
+		go d.work(waited)
+	}
+}
+
+// laneOf is the index in working of the worker for waited files or not.
+func laneOf(waited bool) int {
+	if waited {
+		return 1
+	}
+	return 0
+}
+
+// nextLocked takes the next file the worker of waited files, or of
+// background files, reads.
+func (d *Digests) nextLocked(waited bool) (digestEntry, bool) {
+	if waited {
+		if len(d.waiting) == 0 {
+			return digestEntry{}, false
+		}
+		key := d.waiting[0]
+		d.waiting = d.waiting[1:]
+		return key, true
+	}
+	if len(d.queue) > 0 {
+		key := d.queue[0]
+		d.queue = d.queue[1:]
+		return key, true
+	}
+	return digestEntry{}, false
 }
 
 func sameFile(a, b digestEntry) bool {
@@ -224,30 +287,113 @@ func sameFile(a, b digestEntry) bool {
 
 // work hashes queued files one at a time, so a listing never waits on a
 // read of many gigabytes and two listings never hash one file twice.
-func (d *Digests) work() {
+func (d *Digests) work(waited bool) {
 	restore := backgroundIO()
 	defer restore()
 	d.mu.Lock()
-	for len(d.queue) > 0 {
-		key := d.queue[0]
-		d.queue = d.queue[1:]
+	for {
+		key, ok := d.nextLocked(waited)
+		if !ok {
+			break
+		}
 		d.mu.Unlock()
-		sum, err := hashFile(key)
+		sum, err := hashOne(key)
 		d.mu.Lock()
 		delete(d.queued, key.Path)
 		d.ran = true
+		waiting := d.rechecks[key.Path]
+		delete(d.rechecks, key.Path)
+		before := ""
+		if e, ok := d.at[key.Path]; ok {
+			before = e.SHA256
+		}
 		if err != nil {
 			d.failed[key.Path] = digestFailure{key: key, err: err}
+			d.answerRechecks(waiting, before, "")
 			continue
 		}
 		delete(d.failed, key.Path)
 		key.SHA256 = sum
+		key.Rechecked = len(waiting) > 0
+		d.answerRechecks(waiting, before, sum)
 		//unchecked: the digest is right whether or not the record file is written; a failed write loses only the record's survival across a restart of the provider
 		d.change(func(at map[string]digestEntry) { at[key.Path] = key })
 	}
-	d.working = false
+	d.working[laneOf(waited)] = false
 	d.idle.Broadcast()
 	d.mu.Unlock()
+}
+
+// answerRechecks tells each waiting caller the digest the record held
+// before the hash and the one the bytes have; after is empty when the hash
+// failed. Each answer runs on its own goroutine, outside d.mu.
+func (d *Digests) answerRechecks(waiting []func(before, after string), before, after string) {
+	for _, done := range waiting {
+		go done(before, after)
+	}
+}
+
+// Recheck queues one background hash of the regular file at path, read
+// from a handle opened for that hash, because a reader found bytes other
+// than its recorded digest. A record a recheck made at the file's current
+// stamp answers at once and nothing is hashed. done, when set, hears the
+// digest recorded before and the digest the bytes have; after is empty
+// when the hash failed. The record then holds the bytes' digest with the
+// rechecked mark. The file is never changed or removed. A file whose hash
+// failed at its current stamp answers at once with an empty after and is
+// not read again; a path already waiting for a recheck keeps that one
+// waiter, and a later report adds none.
+func (d *Digests) Recheck(path string, done func(before, after string)) error {
+	if d == nil || d.reader {
+		return errors.New("no digest record: nothing is hashed")
+	}
+	if err := identity.LocalPath(path); err != nil {
+		return fmt.Errorf("not hashed: %w", err)
+	}
+	f, err := openShared(path)
+	if err != nil {
+		return err
+	}
+	stamp, info, err := identity.FileStamp(f)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("not hashed: %s is no regular file", path)
+	}
+	key := digestEntry{Path: path, Size: info.Size(), Modified: info.ModTime().UTC().Format(time.RFC3339Nano), Stamp: stamp}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.reloadLocked()
+	if e, ok := d.at[path]; ok && sameFile(e, key) && e.Rechecked {
+		if done != nil {
+			go done(e.SHA256, e.SHA256)
+		}
+		return nil
+	}
+	if f, ok := d.failed[path]; ok && sameFile(f.key, key) {
+		if done != nil {
+			before := ""
+			if e, ok := d.at[path]; ok {
+				before = e.SHA256
+			}
+			go done(before, "")
+		}
+		return nil
+	}
+	if _, waiting := d.rechecks[path]; waiting {
+		return nil
+	}
+	if d.rechecks == nil {
+		d.rechecks = map[string][]func(before, after string){}
+	}
+	if done == nil {
+		done = func(before, after string) {}
+	}
+	d.rechecks[path] = []func(before, after string){done}
+	d.enqueueLocked(key, true)
+	return nil
 }
 
 // Recorded answers path's SHA-256 from the record alone: a record for the
@@ -278,6 +424,27 @@ func (d *Digests) Recorded(path string, size int64, modified time.Time) (string,
 	return e.SHA256, true
 }
 
+// RecordedHeld is Recorded for the file the caller holds open as f at
+// path: the stamp, size and time are read from f's handle, never from a
+// new open of the path. It hashes nothing.
+func (d *Digests) RecordedHeld(f *os.File, path string) (string, bool) {
+	if d == nil || f == nil {
+		return "", false
+	}
+	stamp, info, err := identity.FileStamp(f)
+	if err != nil {
+		return "", false
+	}
+	d.mu.Lock()
+	d.reloadLocked()
+	e, ok := d.at[path]
+	d.mu.Unlock()
+	if !ok || e.Size != info.Size() || e.Modified != info.ModTime().UTC().Format(time.RFC3339Nano) || stamp != e.Stamp {
+		return "", false
+	}
+	return e.SHA256, true
+}
+
 // Request queues one on-demand hash of the weights file at path (LS-13): a
 // file on a local volume, of the given size and time, that the record does
 // not answer yet. It returns at once; the hash runs in the background, at
@@ -293,7 +460,7 @@ func (d *Digests) Request(path string, size int64, modified time.Time) error {
 	if _, ok := d.Recorded(path, size, modified); ok {
 		return nil
 	}
-	if _, err := d.SHA256(path, size, modified); err != nil && !errors.Is(err, ErrPending) {
+	if _, err := d.sha256(path, size, modified, true); err != nil && !errors.Is(err, ErrPending) {
 		return err
 	}
 	return nil
@@ -324,7 +491,7 @@ func (d *Digests) Wait() bool {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for d.working {
+	for d.working[0] || d.working[1] {
 		d.idle.Wait()
 	}
 	ran := d.ran
@@ -370,6 +537,9 @@ func (d *Digests) Keep(root string, seen map[string]bool) {
 // program delete or rename it meanwhile. The handle must be a regular file
 // of the key's size, time and stamp before and after the read. A detected
 // replacement or write is not recorded; FileStamp's metadata limits remain.
+// hashOne hashes one queued file; a test holds it at a point it controls.
+var hashOne = hashFile
+
 func hashFile(key digestEntry) (string, error) {
 	f, err := openShared(key.Path)
 	if err != nil {

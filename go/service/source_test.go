@@ -13,7 +13,7 @@ import (
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
 )
 
-var every = []string{"ollama", "hf", "lmstudio", "comfyui", "fastflowlm", "jan", "stabilitymatrix", "pinokio", "extra"}
+var every = []string{"ollama", "hf", "lmstudio", "fastflowlm", "jan", "stabilitymatrix", "pinokio", "extra"}
 
 func machine(t *testing.T) (source.Env, *service.Source) {
 	home := fixture.Home(t, every...)

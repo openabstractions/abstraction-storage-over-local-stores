@@ -171,7 +171,7 @@ func TestPictureCatalogueInvalidReadsKeepRecordsAndReportTransitions(t *testing.
 		{"other store", func(c *source.Config) { c.ExtraRoots[0].Store = "oa-catalogue" }},
 		{"other path", func(c *source.Config) { c.ExtraRoots[0].Path = filepath.Join(home, "foreign") }},
 		{"holder changed", func(c *source.Config) { c.ExtraRoots[0].Holder = "foreign" }},
-		{"other settings", func(c *source.Config) { c.ComfyUI = []string{"foreign"} }},
+		{"other settings", func(c *source.Config) { c.Pinokio = []string{"foreign"} }},
 		{"folder key changed", func(c *source.Config) { c.ExtraRoots[0].ExpectedFileKey = "wrong" }},
 		{"bad pin", func(c *source.Config) { c.ExtraRoots[0].Files[0].SHA256 = "wrong" }},
 		{"bad model", func(c *source.Config) { c.ExtraRoots[0].Models[0].Files = []string{"not-pinned"} }},

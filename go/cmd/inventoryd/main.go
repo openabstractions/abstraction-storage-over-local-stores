@@ -17,11 +17,11 @@ import (
 	"runtime"
 	"strings"
 
-	configclient "github.com/openabstractions/abstraction-config/go/client"
 	"github.com/openabstractions/abstraction-facade/go-core/bootstrap"
 	"github.com/openabstractions/abstraction-facade/go-core/crashoutput"
 	"github.com/openabstractions/abstraction-identity/fileid"
 	"github.com/openabstractions/abstraction-identity/listen"
+	"github.com/openabstractions/abstraction-provider-kit/go/configwatch"
 	"github.com/openabstractions/abstraction-provider-kit/go/providerhost"
 	"github.com/openabstractions/abstraction-storage/go/layout"
 
@@ -35,13 +35,11 @@ const configHelp = `Configuration (--config FILE, or the file $INVENTORYD_CONFIG
 naming stores that have no fixed location. Every key is optional and unknown
 keys are refused:
   {
-    "comfyui":          ["C:/ComfyUI"],
     "stability_matrix": ["D:/StabilityMatrix/Data"],
     "pinokio":          ["C:/pinokio"],
     "fastflowlm":       ["D:/flm/models"],
     "extra_roots":      [{"store": "tank", "path": "E:/models", "holder": "", "expected_file_key": ""}]
   }
-  comfyui           ComfyUI installation directories (holding main.py and models/)
   stability_matrix  Stability Matrix portable library directories (holding settings.json)
   pinokio           Pinokio home directories beside the one ~/.pinokio names
   fastflowlm        FastFlowLM model directories chosen at installation
@@ -115,7 +113,7 @@ Options:
   --json           print JSON (snapshot's only output format; required)
 
 Stores: Ollama, Hugging Face hub cache (with Lemonade's registry and
-user_models.json), LM Studio, ComfyUI (with extra_model_paths.yaml),
+user_models.json), LM Studio,
 FastFlowLM, Jan, Stability Matrix, Pinokio, operator-named roots
 and ASUS's AI model folders (%ProgramData%\ASUS\AICreator, MuseTree's, and
 LLMServer\models and WhisperRecorder\models), which list only the files
@@ -197,6 +195,9 @@ func environment(config, home string, getenv func(string) string) (source.Env, e
 	cfg, err := source.LoadConfig(config)
 	if err != nil {
 		return source.Env{}, fmt.Errorf("configuration: %w", err)
+	}
+	if len(cfg.RetiredComfyUI) > 0 {
+		fmt.Fprintf(os.Stderr, "inventoryd: the store comfyui (%s) has no source here any more; the OpenAbstractions for ComfyUI package lists it\n", strings.Join(cfg.RetiredComfyUI, ", "))
 	}
 	env := source.Env{GOOS: runtime.GOOS, Getenv: getenv, Config: cfg, Home: home}
 	if env.Home == "" {
@@ -318,8 +319,8 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	var roots *storeRoots
 	configEndpoint := getenv("ABSTRACTION_CONFIG_ENDPOINT")
 	if configEndpoint != "" && *configRootsOnly {
-		roots = &storeRoots{record: filepath.Join(filepath.Dir(env.DigestRecordPath()), "store-roots.json"),
-			state: storeRootsState(env), stages: modelStages(layout.Current()), serves: servedStores(env.Config), written: writtenStores(env),
+		roots = &storeRoots{record: source.StoreRootRecordPath(env),
+			state: source.StoreRootsState(env, layout.Current()), stages: source.ModelStages(layout.Current()), serves: servedStores(env.Config), written: writtenStores(env),
 			//unchecked: a log line on stderr
 			logf: func(err error) { fmt.Fprintf(stderr, "inventoryd serve: %v\n", err) }}
 		adapters = []source.Adapter{configuredRoots{Adapter: adapters[0], roots: roots}}
@@ -336,8 +337,9 @@ func runServe(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	}
 	src := service.New(take)
 	src.Hash = env.Digests.Request
+	src.Rehash = env.Digests.Recheck
 	if roots != nil {
-		config := configclient.NewWithTransport(listen.FrameClient{Endpoint: configEndpoint,
+		config := configwatch.New(listen.FrameClient{Endpoint: configEndpoint,
 			Server: providerhost.RuntimeServer(getenv)})
 		//unchecked: a log line on stderr; the watch keeps running
 		logf := func(err error) { fmt.Fprintf(stderr, "inventoryd serve: %v\n", err) }
@@ -440,73 +442,6 @@ func watchedRoots(env source.Env, roots *storeRoots) []string {
 		roots.mu.Unlock()
 	}
 	return out
-}
-
-// storeRootsState is the folders a configured store root may neither be
-// inside nor contain: inventoryd's own state, OA's provider and engine state
-// under the account data folder, and OA's other state folders.
-func storeRootsState(env source.Env) []string {
-	state := []string{filepath.Dir(env.DigestRecordPath())}
-	if dir, err := layout.DefaultProviderStateRoot(); err == nil {
-		state = append(state, filepath.Dir(dir))
-	}
-	if dir, err := layout.SetupConfig(); err == nil {
-		state = append(state, filepath.Dir(dir))
-	}
-	return append(state, oaStateFolders(layout.Current())...)
-}
-
-// modelStages is Setup's model stages folder on platform p, the one OA
-// folder a store root may sit in: %LOCALAPPDATA%\oa\m on Windows and
-// D/models on macOS and Linux.
-func modelStages(p layout.Platform) string {
-	r, err := layout.Resolve(p)
-	if err != nil {
-		return ""
-	}
-	dir, err := r.PathBound(layout.ModelStages)
-	if err != nil {
-		return ""
-	}
-	return dir
-}
-
-// oaStateFolders lists OA's account and machine state folders on platform
-// p, from the layout package. A folder the platform cannot answer is skipped.
-func oaStateFolders(p layout.Platform) []string {
-	var out []string
-	add := func(dirs ...string) {
-		for _, dir := range dirs {
-			if dir != "" {
-				out = append(out, dir)
-			}
-		}
-	}
-	if r, err := layout.Resolve(p); err == nil {
-		add(r.Data, r.Runtime, r.Config, r.Cache, r.Logs, r.Install, r.Tmp, r.SocketsFallback(), r.Setup(), r.MCPGateway())
-		for _, kind := range []layout.Kind{layout.EngineSockets, layout.GPUEngines, layout.GPUProviderState} {
-			if dir, err := r.PathBound(kind); err == nil {
-				add(dir)
-			}
-		}
-	}
-	if local, roaming, err := layout.WindowsAccountFolders(p); err == nil {
-		add(layout.AccountStateRootNames(local, roaming)...)
-	}
-	if m, err := layout.ResolveMachine(p); err == nil {
-		add(m.Root, m.State, platformDir(m.OldConfigFile))
-	}
-	return out
-}
-
-// platformDir names the folder of a path in the platform's own separators,
-// without asking the host's filepath rules about another system's path.
-func platformDir(p string) string {
-	p = strings.TrimRight(p, `/\`)
-	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
-		return p[:i]
-	}
-	return p
 }
 
 // servedStores are the stores this inventoryd's configuration file names:

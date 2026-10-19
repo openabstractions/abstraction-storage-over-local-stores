@@ -19,7 +19,7 @@ import (
 	"strings"
 
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/tree"
-	"github.com/openabstractions/abstraction-storage-over-local-stores/go/internal/indexyaml"
+	"github.com/openabstractions/abstraction-storage-over-local-stores/go/indexyaml"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 )

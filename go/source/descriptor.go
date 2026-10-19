@@ -134,7 +134,7 @@ func first(a, b string) string {
 }
 
 // Descriptor is the descriptor for one weight file: what its name says, and
-// what its header says when the file is a GGUF and the environment reads
+// what the file states about itself (FileFacts) when the environment reads
 // headers. path is the file on this machine; name is the store's own name for
 // the artifact; from names the store's program or registry.
 //
@@ -148,14 +148,12 @@ func first(a, b string) string {
 func (e Env) Descriptor(path, name, from string) map[string]string {
 	m := Named(name, FormatOf(path), from)
 	role := RoleOf(name)
-	if m.Format == "gguf" {
-		if g, ok := e.Header(path); ok {
-			m = m.WithHeader(g)
-			// A header that calls itself a vision projector is one, whatever
-			// its file is called.
-			if (role == "" || role == RoleWeights) && (g.Type == "mmproj" || g.Architecture == "clip") {
-				role = RoleProjector
-			}
+	if g, ok := e.FileFacts(path, m.Format); ok {
+		m = m.WithHeader(g)
+		// A GGUF header that calls itself a vision projector is one, whatever
+		// its file is called.
+		if m.Format == "gguf" && (role == "" || role == RoleWeights) && (g.Type == "mmproj" || g.Architecture == "clip") {
+			role = RoleProjector
 		}
 	}
 	if role == RoleProjector || role == RoleVAE {

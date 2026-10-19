@@ -1,9 +1,4 @@
 store	manifest	program	instance	purpose	lifetime	attestation	basis index	basis key	basis role
-comfyui	comfyui:checkpoints/sd15.safetensors	comfyui		installed	while_present	observed	models tree	checkpoints	
-comfyui	comfyui:text_encoders/umt5_xxl_fp16.safetensors	comfyui		installed	while_present	observed	models tree	text_encoders	
-comfyui	comfyui:text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors	comfyui		installed	while_present	observed	models tree	text_encoders	
-comfyui-extra:a111	comfyui:models/Lora/detail.safetensors	comfyui		installed	while_present	observed	{{ROOT}}/AppData/Local/AMD/AI_Bundle/ComfyUI/ComfyUI/extra_model_paths.yaml	a111.loras	
-comfyui-extra:a111	comfyui:models/Stable-diffusion/v1-5.safetensors	comfyui		installed	while_present	observed	{{ROOT}}/AppData/Local/AMD/AI_Bundle/ComfyUI/ComfyUI/extra_model_paths.yaml	a111.checkpoints	
 fastflowlm	flm:Tiny-NPU2	fastflowlm		installed	while_present	observed	Tiny-NPU2/	Tiny-NPU2	
 huggingface	hf:acme/Partial-GGUF@e0fea238c42e	huggingface		cache	while_present	observed	models--acme--Partial-GGUF/refs/main	main	
 huggingface	hf:acme/Shard:Q4_K_XL/S-Q4_K_XL.gguf	huggingface		cache	while_present	observed	models--acme--Shard/refs/main	main	

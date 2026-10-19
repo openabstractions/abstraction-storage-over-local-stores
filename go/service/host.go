@@ -245,6 +245,13 @@ func (r *receiver) Verify(target string) (content.SourcePage, error) {
 	return r.host.source.Verify(target)
 }
 
+func (r *receiver) Recheck(digest, target string) (content.SourcePage, error) {
+	if forbidden, err := r.admit(); err != nil || forbidden {
+		return refusal(content.SourcePageOutcomeForbidden), err
+	}
+	return r.host.source.Recheck(digest, target)
+}
+
 func (r *receiver) Remove(target string) (content.RemoveResult, error) {
 	if forbidden, err := r.admit(); err != nil || forbidden {
 		return content.RemoveResult{Outcome: content.RemoveOutcomeForbidden, Holders: []content.Holder{}}, err

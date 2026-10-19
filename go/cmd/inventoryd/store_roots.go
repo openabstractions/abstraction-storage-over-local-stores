@@ -14,7 +14,7 @@ import (
 	"time"
 
 	configwire "github.com/openabstractions/abstraction-config/go/abstraction/config"
-	configclient "github.com/openabstractions/abstraction-config/go/client"
+	"github.com/openabstractions/abstraction-provider-kit/go/configwatch"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
@@ -237,7 +237,7 @@ func storeRootsValues(result configwire.ReadResult) (map[string]string, error) {
 // observation's wait. It doubles while failures repeat, up to
 // storeRootsBackoffMax, the time of storeRootsBackoffSteps observations.
 var (
-	storeRootsWait       = int64(configclient.ObserveKeysWait)
+	storeRootsWait       = int64(configwatch.ObserveKeysWait)
 	storeRootsBackoff    = time.Duration(storeRootsWait) * time.Millisecond
 	storeRootsBackoffMax = storeRootsBackoff * storeRootsBackoffSteps
 )
