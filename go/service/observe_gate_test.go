@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/snapshot"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 	watch "github.com/openabstractions/abstraction-watch/go"
@@ -27,7 +28,7 @@ func TestSourceObserveBoundsWaitersAndRechecksAfterWake(t *testing.T) {
 		})
 		done <- err
 	}()
-	deadline := time.Now().Add(time.Second)
+	deadline := testwait.Deadline(t)
 	for s.observe.Waiting() != 1 {
 		if time.Now().After(deadline) {
 			t.Fatal("waiter did not enter gate")
@@ -44,7 +45,7 @@ func TestSourceObserveBoundsWaitersAndRechecksAfterWake(t *testing.T) {
 		if !errors.Is(err, refused) {
 			t.Fatalf("wake authority: %v", err)
 		}
-	case <-time.After(time.Second):
+	case <-testwait.After(t):
 		t.Fatal("advance did not wake observer")
 	}
 }

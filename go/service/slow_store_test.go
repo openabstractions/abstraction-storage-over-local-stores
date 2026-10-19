@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 
 	storage "github.com/openabstractions/abstraction-storage/go"
@@ -90,7 +91,7 @@ func TestASlowStoreIsReadOnceAndServesTheNextCall(t *testing.T) {
 		t.Fatalf("the caller waited %v for a slow store", waited)
 	}
 	release <- struct{}{}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := testwait.Deadline(t)
 	for {
 		if name := firstStore(t, s); name == "store-c" {
 			break

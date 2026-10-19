@@ -13,6 +13,7 @@ import (
 
 	facade "github.com/openabstractions/abstraction-facade/go-core/go/abstraction/facade"
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 
@@ -51,7 +52,7 @@ func liveHost(t *testing.T, owner string) (*Host, *content.InventorySourceClient
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-testwait.After(t):
 			t.Error("inventoryd host failed to stop")
 		}
 	})

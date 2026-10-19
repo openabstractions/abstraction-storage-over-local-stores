@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"golang.org/x/sys/windows"
 )
 
@@ -96,7 +97,7 @@ func TestHeaderReplacementAfterExternalReaderCloses(t *testing.T) {
 // A reader retained by Header would keep refusing across every attempt.
 func renameHeaderFixture(t *testing.T, from, to string, onRetry func(error)) error {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := testwait.Deadline(t)
 	if d, ok := t.Deadline(); ok && d.Add(-time.Second).Before(deadline) {
 		deadline = d.Add(-time.Second)
 	}

@@ -14,8 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/internal/fixture"
@@ -205,7 +205,7 @@ func TestLeafEndpointNamingAndReceiving(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	stopListener := context.AfterFunc(ctx, func() { listener.Close() })
 	defer stopListener()

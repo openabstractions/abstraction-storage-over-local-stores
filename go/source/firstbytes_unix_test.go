@@ -3,10 +3,10 @@
 package source
 
 import (
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"path/filepath"
 	"syscall"
 	"testing"
-	"time"
 )
 
 // A FIFO where a blob should be would block a plain open until a writer
@@ -30,7 +30,7 @@ func TestClassifiersDoNotBlockOnAFIFO(t *testing.T) {
 		if got[0] != "" || got[1] != "true" {
 			t.Fatalf("a FIFO classified as format %q, pickle %s", got[0], got[1])
 		}
-	case <-time.After(3 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("classifying a FIFO blocked")
 	}
 }

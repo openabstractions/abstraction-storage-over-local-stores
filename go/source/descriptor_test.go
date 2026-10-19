@@ -8,6 +8,7 @@ import (
 	"time"
 
 	fileidentity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/gguf"
 )
 
@@ -165,7 +166,7 @@ func rewriteStampedFile(t *testing.T, path string, body []byte) {
 	if int64(len(body)) != info.Size() {
 		t.Fatal("rewrite fixture size differs")
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := testwait.Deadline(t)
 	for {
 		write(t, path, body)
 		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
