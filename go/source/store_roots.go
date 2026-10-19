@@ -74,7 +74,7 @@ func sameFolder(a, b string) bool {
 }
 
 func checkStoreRoot(ctx context.Context, folder string, state []string, stages string) (string, StoreRootRefusal) {
-	if !filepath.IsAbs(folder) || identity.LocalPath(folder) != nil {
+	if !filepath.IsAbs(folder) || identity.LocalPathContext(ctx, folder) != nil {
 		return "", RootNotLocal
 	}
 	clean := filepath.Clean(folder)
