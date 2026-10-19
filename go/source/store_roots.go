@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"github.com/openabstractions/abstraction-storage/go/storeconfig"
 	"os"
 	"path/filepath"
 	"sort"
@@ -124,8 +125,8 @@ func RecordedRootKey(store, folder string) string {
 
 // StoreRootsKey is the configuration key naming the local folders OA keeps
 // as stores, by store name.
-const StoreRootsKey = "storage.local_store_roots"
+const StoreRootsKey = storeconfig.StoreRootsKey
 
 // ConfigKeys are the configuration keys inventoryd reads through the
 // runtime's config service, which its registration lists in config_keys.
-func ConfigKeys() []string { return []string{StoreRootsKey} }
+func ConfigKeys() []string { return storeconfig.ConfigKeys() }

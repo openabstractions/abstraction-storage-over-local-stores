@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openabstractions/abstraction-storage/go/storeconfig"
 	"io"
 	"log"
 	"maps"
@@ -465,5 +466,5 @@ var recordWriting = func(*Digests) {}
 // private to this account in the per-user cache class under LocalData,
 // never inside a store.
 func (e Env) DigestRecordPath() string {
-	return filepath.Join(e.LocalData(), "OpenAbstractions", "providers", "inventoryd", "digests.json")
+	return storeconfig.DigestRecordPath(e.GOOS, e.Home, e.Getenv)
 }

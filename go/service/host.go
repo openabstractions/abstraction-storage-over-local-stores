@@ -118,7 +118,10 @@ func (h *Host) Serve(ctx context.Context) error {
 				defer call.Close()
 			}
 			if err == nil {
-				err = h.dispatch(callCtx, call)
+				// The call runs until the caller's timeout_ms or hang-up.
+				timed, timedDone := content.CallContext(callCtx, call.Frame)
+				err = h.dispatch(timed, call)
+				timedDone()
 			}
 			if err != nil && h.OnError != nil && h.ctx.Err() == nil {
 				h.OnError(err)
@@ -142,7 +145,7 @@ func (h *Host) dispatch(ctx context.Context, call *listen.FramedCall) error {
 			return &receiver{host: h, call: call, ctx: h.ctx, parked: true}, nil
 		}
 	}
-	reply, err := dispatcher.ExchangeFrameContext(ctx, call.Frame)
+	reply, err := dispatcher.ExchangeFrameContext(listen.DispatchContext(ctx, call), call.Frame)
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"github.com/openabstractions/abstraction-storage/go/storeconfig"
 
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 
@@ -9,21 +10,10 @@ import (
 )
 
 // PinnedFile is one file of a reserved Setup store's catalogue.
-type PinnedFile struct {
-	// Path is slash-separated and relative to the store's root.
-	Path   string `json:"path"`
-	Size   int64  `json:"size"`
-	SHA256 string `json:"sha256"`
-	// Role is the file's role in the models it belongs to; it may be empty.
-	Role string `json:"role,omitempty"`
-}
+type PinnedFile = storeconfig.PinnedFile
 
-// PinnedModel is one model of a reserved Setup store's catalogue: its name
-// and the paths of the pinned files it is made of.
-type PinnedModel struct {
-	Name  string   `json:"name"`
-	Files []string `json:"files"`
-}
+// PinnedModel is one model of a reserved Setup store's catalogue.
+type PinnedModel = storeconfig.PinnedModel
 
 // Pinned is a reserved Setup store's catalogue, by path.
 type Pinned struct {

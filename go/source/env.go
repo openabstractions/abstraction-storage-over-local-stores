@@ -3,6 +3,7 @@ package source
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/openabstractions/abstraction-storage/go/storeconfig"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -167,20 +168,7 @@ func (e Env) DotnetAppData() string {
 // LocalData is %LOCALAPPDATA% on Windows, ~/Library/Application Support on
 // macOS and $XDG_DATA_HOME or ~/.local/share elsewhere.
 func (e Env) LocalData() string {
-	switch e.GOOS {
-	case "windows":
-		if v := e.env("LOCALAPPDATA"); v != "" {
-			return v
-		}
-		return filepath.Join(e.Home, "AppData", "Local")
-	case "darwin":
-		return filepath.Join(e.Home, "Library", "Application Support")
-	default:
-		if v := e.env("XDG_DATA_HOME"); v != "" {
-			return v
-		}
-		return filepath.Join(e.Home, ".local", "share")
-	}
+	return storeconfig.LocalData(e.GOOS, e.Home, e.Getenv)
 }
 
 // Expand resolves ~ and environment references the way a program's own
