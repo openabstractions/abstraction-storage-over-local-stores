@@ -40,12 +40,20 @@ func startObservation(t *testing.T, s *Source, run func(context.Context)) {
 		cancel()
 		<-done
 	})
-	outcome, err := s.observe.Wait(ctx, watch.MaxWait, watch.Probe{
-		Read:    func() (bool, error) { return s.observeMechanism() == watch.Native, nil },
-		Recheck: func() error { return nil },
-	})
-	if err != nil || outcome != watch.Answered {
-		t.Fatalf("watch never armed: %v %v", outcome, err)
+	// The first walk arms the watch. Each wait is at most the gate's
+	// longest, and the last ends at the test's wait deadline.
+	deadline := fixture.WaitDeadline(t)
+	for {
+		outcome, err := s.observe.Wait(ctx, min(time.Until(deadline), watch.MaxWait), watch.Probe{
+			Read:    func() (bool, error) { return s.observeMechanism() == watch.Native, nil },
+			Recheck: func() error { return nil },
+		})
+		if err == nil && outcome == watch.Answered {
+			return
+		}
+		if err != nil || outcome != watch.Unchanged || !time.Now().Before(deadline) {
+			t.Fatalf("watch never armed: %v %v", outcome, err)
+		}
 	}
 }
 

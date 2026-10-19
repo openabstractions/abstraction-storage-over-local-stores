@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -14,12 +13,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/openabstractions/abstraction-identity/listen"
 	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 	"github.com/openabstractions/abstraction-storage/go/layout"
 
+	"github.com/openabstractions/abstraction-storage-over-local-stores/go/internal/fixture"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/internal/personfolders"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/service"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
@@ -212,7 +211,7 @@ func startPictureConfigContract(t *testing.T, home string, options ...string) *c
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := fixture.WaitContext(t, t.Context())
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, executable, args...)
 	cmd.Env = append(os.Environ(), pictureConfigChild+"=1")
@@ -253,7 +252,8 @@ func startPictureConfigContract(t *testing.T, home string, options ...string) *c
 	case <-ctx.Done():
 		t.Fatal("inventoryd did not listen")
 	}
-	return content.NewInventorySourceClient(listen.FrameClient{Endpoint: endpoint, Timeout: 3 * time.Second, MaxFrame: service.MaxFrameBytes})
+	// Each call ends with the child, at the test's wait deadline.
+	return content.NewInventorySourceClient(listen.FrameClient{Endpoint: endpoint, MaxFrame: service.MaxFrameBytes}.WithContext(ctx))
 }
 
 func observePictureConfigContract(t *testing.T, client *content.InventorySourceClient) content.SourcePage {

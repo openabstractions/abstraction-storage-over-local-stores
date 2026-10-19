@@ -100,7 +100,7 @@ func TestListenerServesTheContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	signal()
-	waited, err := c.Observe(start.Cursor, 8, 5000)
+	waited, err := fixture.AwaitChanges(t, c.Observe, start.Cursor, 8)
 	if err != nil || len(waited.Changes) != 1 || waited.Changes[0].Kind != content.SourceChangeKindAdded {
 		t.Fatalf("observe after an added blob %+v %v", waited, err)
 	}

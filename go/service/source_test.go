@@ -103,7 +103,7 @@ func TestObserveReportsOneAddedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	signal()
-	changed, _ := src.Observe(first.Cursor, 16, 2000)
+	changed, _ := fixture.AwaitChanges(t, src.Observe, first.Cursor, 16)
 	if changed.Outcome != content.SourcePageOutcomePage || len(changed.Changes) != 1 {
 		t.Fatalf("one added file: %+v", changed.Changes)
 	}
@@ -141,7 +141,7 @@ func TestObserveReportsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	signal()
-	page, _ := src.Observe(start.Cursor, 16, 2000)
+	page, _ := fixture.AwaitChanges(t, src.Observe, start.Cursor, 16)
 	kinds := map[content.SourceChangeKind]int{}
 	for _, c := range page.Changes {
 		kinds[c.Kind]++
@@ -156,7 +156,7 @@ func TestObserveReportsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	signal()
-	gone, _ := src.Observe(page.Cursor, 16, 2000)
+	gone, _ := fixture.AwaitChanges(t, src.Observe, page.Cursor, 16)
 	kinds = map[content.SourceChangeKind]int{}
 	for _, c := range gone.Changes {
 		kinds[c.Kind]++

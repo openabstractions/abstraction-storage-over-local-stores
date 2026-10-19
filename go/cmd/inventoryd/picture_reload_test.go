@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -21,6 +20,7 @@ import (
 	"github.com/openabstractions/abstraction-storage/go/layout"
 
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/extra"
+	"github.com/openabstractions/abstraction-storage-over-local-stores/go/internal/fixture"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/service"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/snapshot"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
@@ -385,7 +385,7 @@ func startPictureFixture(t *testing.T, config, home string, options ...string) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := fixture.WaitContext(t, t.Context())
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, executable, args...)
 	stderr, err := os.CreateTemp(t.TempDir(), "serve-*.log")
@@ -428,9 +428,10 @@ func startPictureFixture(t *testing.T, config, home string, options ...string) (
 	case <-ctx.Done():
 		t.Fatal("the isolated inventoryd serve command did not listen")
 	}
+	// Each call ends with the child, at the test's wait deadline.
 	return content.NewInventorySourceClient(listen.FrameClient{
-		Endpoint: endpoint, Timeout: 3 * time.Second, MaxFrame: service.MaxFrameBytes,
-	}), log
+		Endpoint: endpoint, MaxFrame: service.MaxFrameBytes,
+	}.WithContext(ctx)), log
 }
 
 func pictureFixtureSnapshot(t *testing.T, client *content.InventorySourceClient) content.SourcePage {
