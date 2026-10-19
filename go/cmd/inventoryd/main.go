@@ -36,14 +36,12 @@ naming stores that have no fixed location. Every key is optional and unknown
 keys are refused:
   {
     "comfyui":          ["C:/ComfyUI"],
-    "swarmui":          ["D:/SwarmUI"],
     "stability_matrix": ["D:/StabilityMatrix/Data"],
     "pinokio":          ["C:/pinokio"],
     "fastflowlm":       ["D:/flm/models"],
     "extra_roots":      [{"store": "tank", "path": "E:/models", "holder": "", "expected_file_key": ""}]
   }
   comfyui           ComfyUI installation directories (holding main.py and models/)
-  swarmui           SwarmUI installation directories (holding Data/Settings.fds)
   stability_matrix  Stability Matrix portable library directories (holding settings.json)
   pinokio           Pinokio home directories beside the one ~/.pinokio names
   fastflowlm        FastFlowLM model directories chosen at installation
@@ -118,7 +116,7 @@ Options:
 
 Stores: Ollama, Hugging Face hub cache (with Lemonade's registry and
 user_models.json), LM Studio, ComfyUI (with extra_model_paths.yaml),
-FastFlowLM, Jan, Stability Matrix, Pinokio, SwarmUI, operator-named roots
+FastFlowLM, Jan, Stability Matrix, Pinokio, operator-named roots
 and ASUS's AI model folders (%ProgramData%\ASUS\AICreator, MuseTree's, and
 LLMServer\models and WhisperRecorder\models), which list only the files
 that are a pinned public release byte for byte.

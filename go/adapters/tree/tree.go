@@ -1,5 +1,5 @@
 // Package tree reads a store whose directory tree is its only index: LM
-// Studio, ComfyUI, Stability Matrix, Pinokio's drive, SwarmUI, Lemonade's
+// Studio, ComfyUI, Stability Matrix, Pinokio's drive, Lemonade's
 // extra models directory and operator-named roots. Each weight file is one
 // manifest named by its path; each partial download is an object in no
 // manifest; every other file is counted and skipped.

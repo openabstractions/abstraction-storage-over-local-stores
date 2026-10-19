@@ -17,12 +17,11 @@ import (
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
 )
 
-var every = []string{"ollama", "hf", "lmstudio", "comfyui", "fastflowlm", "jan", "stabilitymatrix", "pinokio", "swarmui", "extra"}
+var every = []string{"ollama", "hf", "lmstudio", "comfyui", "fastflowlm", "jan", "stabilitymatrix", "pinokio", "extra"}
 
 func machine(t *testing.T) source.Env {
 	home := fixture.Home(t, every...)
 	env := fixture.Env(home, nil)
-	env.Config.SwarmUI = []string{filepath.Join(home, "SwarmUI")}
 	env.Config.ExtraRoots = []source.ExtraRoot{{Store: "nas", Path: filepath.Join(home, "NAS", "models")}}
 	return env
 }
@@ -54,7 +53,7 @@ func TestEveryStoreOnOneMachine(t *testing.T) {
 	}
 	fixture.Equal(t, "present stores", names, []string{
 		"ollama", "huggingface", "lemonade-cache", "lemonade-extra", "lmstudio", "comfyui", "fastflowlm", "jan",
-		"stabilitymatrix", "pinokio", "nas", "comfyui-extra:a111", "swarmui",
+		"stabilitymatrix", "pinokio", "nas", "comfyui-extra:a111",
 	})
 	d := r.Description
 	if d.Outcome != content.SourceDescriptionOutcomeDescribed || d.Name != "inventoryd" || len(d.Stores) != len(r.Stores) || !contains(d.Capabilities, "snapshot") || !contains(d.Capabilities, "observe") || !contains(d.Capabilities, "verify") || contains(d.Capabilities, "remove") {
@@ -71,9 +70,8 @@ func TestEveryStoreOnOneMachine(t *testing.T) {
 		}
 	}
 
-	// SwarmUI's second ModelRoot is ComfyUI's models tree: its files gain a holder.
 	comfy, comfySummary := store(t, r, "comfyui")
-	fixture.Equal(t, "sd15 holders", fixture.Holders(fixture.MustManifest(t, comfy, "comfyui", "checkpoints/sd15.safetensors")), []string{"comfyui", "swarmui"})
+	fixture.Equal(t, "sd15 holders", fixture.Holders(fixture.MustManifest(t, comfy, "comfyui", "checkpoints/sd15.safetensors")), []string{"comfyui"})
 	if comfySummary.UnheldObjects != 1 || comfySummary.UnheldBytes != 1500 || comfySummary.PartialObjects != 1 {
 		t.Fatalf("comfyui summary %+v", comfySummary)
 	}
@@ -92,9 +90,6 @@ func TestEveryStoreOnOneMachine(t *testing.T) {
 	if _, ok := fixture.Object(a1111, "models/ESRGAN/upscale.pth"); !ok {
 		t.Fatal("the ESRGAN pickle is not listed")
 	}
-
-	swarm, _ := store(t, r, "swarmui")
-	fixture.Equal(t, "flux holders", fixture.Holders(fixture.MustManifest(t, swarm, "swarmui", "Stable-Diffusion/flux-dev.safetensors")), []string{"swarmui"})
 
 	// Stability Matrix's ComfyUI package is a comfyui holder with its own instance.
 	sm, _ := store(t, r, "stabilitymatrix")
@@ -278,7 +273,7 @@ func TestStoresNamesEveryAdapterStore(t *testing.T) {
 			t.Errorf("adapter store %q is missing from snapshot.Stores", s.Name)
 		}
 	}
-	if !slices.Contains(checked, "jan-external") || len(checked) < 12 {
+	if !slices.Contains(checked, "jan-external") || len(checked) < 11 {
 		t.Fatalf("checked stores %v, want the fixture's fixed names and jan-external", checked)
 	}
 }

@@ -42,8 +42,9 @@ type Config struct {
 	// ComfyUI lists ComfyUI installation directories (the directory holding
 	// main.py and models/).
 	ComfyUI []string `json:"comfyui"`
-	// SwarmUI lists SwarmUI installation directories (holding Data/Settings.fds).
-	SwarmUI []string `json:"swarmui"`
+	// RetiredSwarmUI holds the "swarmui" key earlier releases read. It is
+	// accepted so such a file still loads, and nothing reads it.
+	RetiredSwarmUI []string `json:"swarmui"`
 	// StabilityMatrix lists library directories of portable installations
 	// (holding settings.json), beside the one library.json names.
 	StabilityMatrix []string `json:"stability_matrix"`

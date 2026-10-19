@@ -29,7 +29,6 @@ import (
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/ollama"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/pinokio"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/stabilitymatrix"
-	"github.com/openabstractions/abstraction-storage-over-local-stores/go/adapters/swarmui"
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
 )
 
@@ -80,7 +79,7 @@ type Result struct {
 func Adapters() []source.Adapter {
 	return []source.Adapter{
 		ollama.New(), huggingface.New(), lemonade.New(), lmstudio.New(), comfyui.New(), fastflowlm.New(),
-		jan.New(), stabilitymatrix.New(), pinokio.New(), swarmui.New(), extra.New(), asusai.New(),
+		jan.New(), stabilitymatrix.New(), pinokio.New(), extra.New(), asusai.New(),
 	}
 }
 
@@ -92,7 +91,7 @@ var Stores = []string{
 	ollama.New().Program(), "ollama-service", huggingface.New().Program(), "huggingface-default", lmstudio.New().Program(), comfyui.New().Program(), fastflowlm.New().Program(),
 	jan.New().Program(), "jan-mlx", "jan-external", "lemonade-cache", "lemonade-models", "lemonade-extra",
 	"asus-aicreator", "asus-llmserver", "asus-whisperrecorder",
-	stabilitymatrix.New().Program(), pinokio.New().Program(), swarmui.New().Program(),
+	stabilitymatrix.New().Program(), pinokio.New().Program(),
 }
 
 // Adapters normally name manifests with their program. These adapters either

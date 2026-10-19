@@ -5,7 +5,7 @@ Binds: none (records only)
 This is the reading of `abstraction.storage/inventory-source@1`
 (`abstraction-storage/content.thrift`), the service twelve local model stores —
 Ollama, Hugging Face's hub cache, Lemonade, LM Studio, ComfyUI, FastFlowLM, Jan,
-Stability Matrix, Pinokio, SwarmUI, operator-named directories and ASUS's
+Stability Matrix, Pinokio, operator-named directories and ASUS's
 AI model folders — implement on one machine. It states what counts as a weight file, how a digest is
 found, and what this reader promises never to do to a store it reads.
 [README.md](README.md) names the adapter and package that carries each rule.

@@ -13,12 +13,11 @@ import (
 	"github.com/openabstractions/abstraction-storage-over-local-stores/go/source"
 )
 
-var every = []string{"ollama", "hf", "lmstudio", "comfyui", "fastflowlm", "jan", "stabilitymatrix", "pinokio", "swarmui", "extra"}
+var every = []string{"ollama", "hf", "lmstudio", "comfyui", "fastflowlm", "jan", "stabilitymatrix", "pinokio", "extra"}
 
 func machine(t *testing.T) (source.Env, *service.Source) {
 	home := fixture.Home(t, every...)
 	env := fixture.Env(home, nil)
-	env.Config.SwarmUI = []string{filepath.Join(home, "SwarmUI")}
 	env.Config.ExtraRoots = []source.ExtraRoot{{Store: "nas", Path: filepath.Join(home, "NAS", "models")}}
 	return env, service.New(func() snapshot.Result { return snapshot.Take(env, snapshot.Adapters()) })
 }

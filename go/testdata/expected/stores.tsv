@@ -11,4 +11,3 @@ nas		{{ROOT}}/NAS/models	operator configuration extra_roots	true	local
 ollama	ollama	{{ROOT}}/.ollama/models	default location ~/.ollama/models	true	local		
 pinokio	pinokio	{{ROOT}}/pinokio/drive	~/.pinokio/config.json home, drive <home>/drive	true	local		
 stabilitymatrix	stabilitymatrix	{{ROOT}}/StabilityMatrix/Models	library.json LibraryPath, ModelsDirectory <library>/Models	true	local		
-swarmui	swarmui	{{ROOT}}/SwarmUI/Models	claim by swarmui: {{ROOT}}/SwarmUI/Data/Settings.fds Paths.ModelRoot[0]	true	local		
