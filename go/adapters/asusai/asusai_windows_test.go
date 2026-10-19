@@ -4,7 +4,6 @@ package asusai
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -39,8 +38,5 @@ func TestAFileOfThisAccountIsNeverOpened(t *testing.T) {
 	}
 	if _, err := os.Stat(record); err == nil {
 		t.Fatalf("a digest was recorded: %v", hashed(t, env, record))
-	}
-	if _, err := os.Stat(filepath.Dir(record)); err == nil {
-		t.Fatal("the record folder was made though nothing was hashed")
 	}
 }

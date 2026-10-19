@@ -3,6 +3,8 @@ package source
 import (
 	"context"
 
+	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
+
 	"github.com/openabstractions/abstraction-identity/fileid"
 )
 
@@ -101,4 +103,35 @@ func (e Env) PinnedRoot(locator string) Pinned {
 		}
 	}
 	return Pinned{}
+}
+
+// ModelManifest is the manifest a store records for the complete catalogue
+// model name: one content-addressed entry per file with its role, named by
+// name under scheme. Its id is the manifest id residency lends by.
+func (p Pinned) ModelManifest(store, scheme, name string) (content.Manifest, bool) {
+	for _, m := range p.Models {
+		if m.Name != name {
+			continue
+		}
+		entries := make([]content.Entry, 0, len(m.Files))
+		for _, path := range m.Files {
+			pin, ok := p.Files[path]
+			if !ok {
+				return content.Manifest{}, false
+			}
+			entry := FileEntry(pin.Role, path, pin.Size)
+			entry.Digest, entry.Evidence = "sha256:"+pin.SHA256, content.EvidenceHashed
+			entries = append(entries, entry)
+		}
+		return NewManifest(store, KindModel, entries, []content.Name{{Scheme: scheme, Name: name}},
+			Named(name, "safetensors", scheme).Map()), true
+	}
+	return content.Manifest{}, false
+}
+
+// SetupPictureManifestID is the id of the manifest the reserved Setup
+// picture store records for its complete catalogue model name.
+func SetupPictureManifestID(p Pinned, name string) (string, bool) {
+	m, ok := p.ModelManifest(SetupPictureStore, SetupPictureStore, name)
+	return m.ID, ok
 }

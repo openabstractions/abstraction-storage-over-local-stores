@@ -82,10 +82,16 @@ var ErrPending = errors.New("digest pending: the file is being hashed")
 // exists in a folder private to this account. An empty file keeps the
 // record in memory for this process only. A record that cannot be read or
 // parsed, or whose folder is not private, is ignored: the files it named
-// are hashed again, which costs time and loses nothing.
+// are hashed again, which costs time and loses nothing. The record's
+// private folder is made now, so a reader can follow the record's writes
+// from the first one.
 func NewDigests(file string) *Digests {
 	d := &Digests{file: file, at: map[string]digestEntry{}, failed: map[string]digestFailure{}, queued: map[string]bool{}}
 	d.idle = sync.NewCond(&d.mu)
+	if file != "" {
+		//unchecked: a folder that cannot be made now is made, or refused, at the record's first write
+		_ = privatedir.Ensure(filepath.Dir(file))
+	}
 	d.reloadLocked()
 	return d
 }

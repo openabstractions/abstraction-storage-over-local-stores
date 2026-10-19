@@ -96,21 +96,10 @@ func pinnedModels(o *source.StoreObservation, store string, opt Options, purpose
 		return n, ok
 	})
 	for _, name := range complete {
-		var files []string
-		for _, m := range opt.Pinned.Models {
-			if m.Name == name {
-				files = m.Files
-			}
+		m, ok := opt.Pinned.ModelManifest(store, opt.Scheme, name)
+		if !ok {
+			continue
 		}
-		entries := make([]content.Entry, 0, len(files))
-		for _, p := range files {
-			pin := opt.Pinned.Files[p]
-			entry := source.FileEntry(pin.Role, p, pin.Size)
-			entry.Digest, entry.Evidence = "sha256:"+pin.SHA256, content.EvidenceHashed
-			entries = append(entries, entry)
-		}
-		m := source.NewManifest(store, source.KindModel, entries, []content.Name{{Scheme: opt.Scheme, Name: name}},
-			source.Named(name, "safetensors", opt.Scheme).Map())
 		i := o.AddManifest(m)
 		if opt.Holder != "" {
 			o.Hold(i, opt.Holder, purpose, opt.Index, name, at)

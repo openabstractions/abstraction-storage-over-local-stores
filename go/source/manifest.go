@@ -41,12 +41,17 @@ const (
 	RoleProjector     = "projector"
 	RoleVAE           = "vae"
 	RoleDoc           = "doc"
+	// RoleTextEncoder, RoleAudioVAE and RoleUpscaler are the parts a model
+	// set lists beside its weights and VAE.
+	RoleTextEncoder = "text_encoder"
+	RoleAudioVAE    = "audio_vae"
+	RoleUpscaler    = "upscaler"
 )
 
 // LentRoles are the manifest roles a model residency loan carries (architect
 // rulings 2026-11-23, A1). residencyd lends these entries, and the runtime
 // enrols a model for Borrow by the digests of the same entries.
-var LentRoles = []string{RoleWeights, RoleProjector, RoleWeightsConfig, RoleTemplate}
+var LentRoles = []string{RoleWeights, RoleProjector, RoleWeightsConfig, RoleTemplate, RoleVAE, RoleTextEncoder, RoleAudioVAE, RoleUpscaler}
 
 // weightExts are the unambiguous weight extensions: nothing else a store
 // adapter reads uses them. ".bin" is not among them — see IsWeightFile.
